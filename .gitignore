@@ -1,0 +1,11 @@
+*/__pycache__/
+.vscode/
+.DS_Store
+env/
+*.pyc
+*.pyo
+*.pyd
+*/.DS_Store
+.env
+examples/.venv/
+**/.DS_Store
