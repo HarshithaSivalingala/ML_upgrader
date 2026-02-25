@@ -21,25 +21,28 @@ if __package__ is None or __package__ == "":
 else:
     from . import llm_interface, report_generator, utils, validator
 
-# ═══════════════════════════════════════════════════════════
-# NEW IMPORTS - Add these
-# ═══════════════════════════════════════════════════════════
 try:
     from src.transformers import (
         TensorFlowASTTransformer,
         PyTorchASTTransformer,
         NumPyASTTransformer
     )
-    from src.services import RAGService
     TRANSFORMERS_AVAILABLE = True
 except ImportError:
-    print("⚠️ Warning: Transformers/RAG not available. Install: pip install astor")
+    print("⚠️ Warning: AST transformers not available. Install: pip install astor")
     TRANSFORMERS_AVAILABLE = False
 
+try:
+    from src.services import RAGService
+    RAG_AVAILABLE = True
+except ImportError:
+    print("⚠️ Warning: RAG service not available.")
+    RAG_AVAILABLE = False
 
-# ═══════════════════════════════════════════════════════════
-# NEW HELPER FUNCTION - Add this
-# ═══════════════════════════════════════════════════════════
+
+_RAG_SERVICE_CACHE: Dict[str, "RAGService"] = {}
+
+
 def _detect_framework(code: str) -> str:
     """Detect ML framework from code."""
     code_lower = code.lower()
@@ -52,6 +55,42 @@ def _detect_framework(code: str) -> str:
         return 'numpy'
     
     return 'unknown'
+
+
+def _has_migration_signals(code: str) -> bool:
+    """Check whether a file likely needs ML API migration."""
+    lowered = (code or "").lower()
+    signals = (
+        "tensorflow",
+        "import tf",
+        "torch",
+        "pytorch",
+        "numpy",
+        "import np",
+        "jax",
+        "tf.compat.v1",
+        "tf.session",
+        "tf.placeholder",
+        "tf.contrib",
+        "tf.layers.",
+        "tf.get_variable",
+        "np.asscalar",
+        "np.int",
+        "np.float",
+        "torch.autograd.variable",
+    )
+    return any(token in lowered for token in signals)
+
+
+def _get_rag_service() -> "RAGService":
+    """Reuse a single RAG service per project root to avoid reindexing every file."""
+    project_root = os.getenv("ML_UPGRADER_PROJECT_ROOT") or str(Path.cwd())
+    cache_key = os.path.abspath(project_root)
+    service = _RAG_SERVICE_CACHE.get(cache_key)
+    if service is None:
+        service = RAGService({"project_root": cache_key})
+        _RAG_SERVICE_CACHE[cache_key] = service
+    return service
 
 
 def upgrade_file(input_path: str, output_path: str):
@@ -98,6 +137,23 @@ def upgrade_file(input_path: str, output_path: str):
     else:
         print(f"ℹ️ Official tool made no changes")
         current_code = old_code
+
+    framework = _detect_framework(current_code)
+
+    if framework == "unknown" and not _has_migration_signals(current_code):
+        utils.write_file(output_path, current_code)
+        is_valid, error = validator.validate_code(output_path, run_runtime=False)
+        if is_valid:
+            print(f"ℹ️ No migration signals found in {input_path}; keeping file unchanged")
+            diff = utils.generate_diff(old_code, current_code, os.path.basename(input_path))
+            return report_generator.FileUpgradeResult(
+                file_path=input_path,
+                success=True,
+                attempts=0,
+                api_changes=[],
+                diff=diff,
+            )
+        print(f"⚠️ Unchanged file validation failed, continuing to LLM: {error}")
     
     # ═══════════════════════════════════════════════════════════
     # TIER 2: AST Transformations (NEW!)
@@ -169,9 +225,9 @@ def upgrade_file(input_path: str, output_path: str):
     
     # Initialize RAG service
     rag = None
-    if TRANSFORMERS_AVAILABLE:
+    if RAG_AVAILABLE:
         try:
-            rag = RAGService()
+            rag = _get_rag_service()
             print(f"  RAG service initialized")
         except Exception as e:
             print(f"  ⚠️ RAG unavailable: {e}")
@@ -191,23 +247,19 @@ def upgrade_file(input_path: str, output_path: str):
         try:
             # Build prompt - use RAG if available
             if rag and framework != 'unknown':
-                # Get relevant examples
-                examples = rag.retrieve_examples(current_code, framework, top_k=3)
-                
-                if examples:
-                    print(f"  📚 Attempt {attempt}: Using {len(examples)} RAG examples")
-                    for ex in examples[:2]:  # Show first 2
-                        sim = ex.get('similarity', 0)
-                        print(f"     • {ex['pattern']} (similarity: {sim:.2f})")
-                    
-                    # Use RAG-enhanced prompt
-                    prompt = utils.build_prompt_with_rag(current_code, examples, error)
+                query = current_code if not error else f"{current_code}\n\nValidation error:\n{error}"
+                retrieved_context = rag.retrieve_context(query, framework=framework, top_k=5)
+
+                if retrieved_context:
+                    print(f"  📚 Attempt {attempt}: Using {len(retrieved_context)} RAG chunks")
+                    for ctx in retrieved_context[:2]:
+                        print(f"     • {ctx['source']}:{ctx['start_line']}-{ctx['end_line']} ({ctx['score']:.2f})")
+                    prompt = utils.build_prompt_with_rag(current_code, retrieved_context, error)
                 else:
-                    print(f"  ℹ️ Attempt {attempt}: No RAG examples, using full guide")
+                    print(f"  ℹ️ Attempt {attempt}: No RAG context, using base prompt")
                     prompt = utils.build_prompt(current_code, error)
             else:
-                # Fallback to original prompt
-                print(f"  ℹ️ Attempt {attempt}: Using full guide (RAG unavailable)")
+                print(f"  ℹ️ Attempt {attempt}: Using base prompt (RAG unavailable)")
                 prompt = utils.build_prompt(current_code, error)
             
             # Call LLM
@@ -327,6 +379,23 @@ def upgrade_file_with_context(
     else:
         print(f"ℹ️ Official tool made no changes")
         current_code = old_code
+
+    framework = _detect_framework(current_code)
+
+    if framework == "unknown" and not _has_migration_signals(current_code):
+        utils.write_file(output_path, current_code)
+        is_valid, error = validator.validate_code(output_path, run_runtime=False)
+        if is_valid:
+            print(f"ℹ️ No migration signals found in {input_path}; keeping file unchanged")
+            diff = utils.generate_diff(old_code, current_code, os.path.basename(input_path))
+            return report_generator.FileUpgradeResult(
+                file_path=input_path,
+                success=True,
+                attempts=0,
+                api_changes=[],
+                diff=diff,
+            )
+        print(f"⚠️ Unchanged file validation failed, continuing to LLM: {error}")
     
     # ═══════════════════════════════════════════════════════════
     # TIER 2: AST Transformations (NEW!)
@@ -385,11 +454,11 @@ def upgrade_file_with_context(
     print(f"🤖 Tier 3: LLM with dependency context...")
     
     rag = None
-    if TRANSFORMERS_AVAILABLE:
+    if RAG_AVAILABLE:
         try:
-            rag = RAGService()
-        except:
-            pass
+            rag = _get_rag_service()
+        except Exception as exc:
+            print(f"  ⚠️ RAG unavailable: {exc}")
     
     error = None
 
@@ -406,12 +475,17 @@ def upgrade_file_with_context(
         try:
             # Build prompt with context + RAG
             if rag and framework != 'unknown':
-                examples = rag.retrieve_examples(current_code, framework, top_k=3)
-                
-                if examples:
-                    print(f"  📚 Attempt {attempt}: Using RAG + context")
-                    # Use RAG with context (you can enhance build_prompt_with_context to accept examples)
-                    prompt = utils.build_prompt_with_context(current_code, dependency_context, error)
+                query = current_code if not error else f"{current_code}\n\nValidation error:\n{error}"
+                retrieved_context = rag.retrieve_context(query, framework=framework, top_k=5)
+
+                if retrieved_context:
+                    print(f"  📚 Attempt {attempt}: Using RAG + dependency context")
+                    prompt = utils.build_prompt_with_rag(
+                        current_code,
+                        retrieved_context,
+                        error,
+                        dependency_context=dependency_context,
+                    )
                 else:
                     prompt = utils.build_prompt_with_context(current_code, dependency_context, error)
             else:

@@ -36,18 +36,36 @@ class UpgradeReportGenerator:
         
         successful = [r for r in self.results if r.success]
         failed = [r for r in self.results if not r.success]
+        total_files = len(self.results)
+        total_attempts = sum(r.attempts for r in self.results)
+        avg_attempts = total_attempts / total_files if total_files else 0.0
+
+        # Files that succeeded without LLM attempts (Tier 0/1/2 path).
+        deterministic_successes = [r for r in successful if r.attempts == 0]
+        deterministic_rate = (
+            (len(deterministic_successes) / total_files) * 100 if total_files else 0.0
+        )
+        validation_pass_rate = (len(successful) / total_files) * 100 if total_files else 0.0
+        manual_fix_rate = (len(failed) / total_files) * 100 if total_files else 0.0
         
         report = f"""# ML Repository Upgrade Report
 
 **Generated:** {end_time.strftime('%Y-%m-%d %H:%M:%S')}  
 **Duration:** {duration.total_seconds():.1f} seconds  
-**Total Files:** {len(self.results)}  
+**Total Files:** {total_files}  
 **Successful:** {len(successful)}  
 **Failed:** {len(failed)}  
 
 ## Summary
 
-{len(successful)}/{len(self.results)} files upgraded successfully ({len(successful)/len(self.results)*100:.1f}%).
+{len(successful)}/{total_files} files upgraded successfully ({validation_pass_rate:.1f}%).
+
+## 📈 Run Summary Metrics
+
+- **LLM calls per file:** {avg_attempts:.2f}
+- **Resolved in Tier 0/1/2 (no LLM):** {len(deterministic_successes)}/{total_files} files ({deterministic_rate:.1f}%)
+- **Post-upgrade validation pass rate:** {len(successful)}/{total_files} files ({validation_pass_rate:.1f}%)
+- **Manual fix rate:** {len(failed)}/{total_files} files ({manual_fix_rate:.1f}%)
 
 """
 
@@ -92,9 +110,6 @@ class UpgradeReportGenerator:
 
         # Statistics
         report += "## 📊 Statistics\n\n"
-        total_attempts = sum(r.attempts for r in self.results)
-        avg_attempts = total_attempts / len(self.results) if self.results else 0
-        
         report += f"- **Average attempts per file:** {avg_attempts:.1f}\n"
         report += f"- **Total LLM calls:** {total_attempts}\n"
         

@@ -1,5 +1,7 @@
 import os
+import json
 from typing import Optional
+from urllib import error as url_error, request as url_request
 
 from dotenv import load_dotenv
 try:
@@ -50,20 +52,51 @@ def _generate_together(prompt: str, model: Optional[str] = None) -> str:
 
 
 def _generate_openrouter(prompt: str, model: Optional[str] = None) -> str:
-    if openai is None:
-        raise RuntimeError("openai package is not installed; cannot use OpenRouter provider.")
-
     api_key = _require_env("OPENROUTER_API_KEY")
     model_name = model or os.getenv("OPENROUTER_MODEL", DEFAULT_OPENROUTER_MODEL)
     base_url = os.getenv("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_BASE_URL)
+    endpoint = f"{base_url.rstrip('/')}/chat/completions"
 
-    client = openai.OpenAI(api_key=api_key, base_url=base_url)
-    response = client.chat.completions.create(
-        model=model_name,
-        messages=[{"role": "user", "content": prompt}],
-        max_tokens=2000,
+    payload = {
+        "model": model_name,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 2000,
+    }
+    body = json.dumps(payload).encode("utf-8")
+
+    req = url_request.Request(
+        endpoint,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
     )
-    return _extract_content(response)
+
+    try:
+        with url_request.urlopen(req, timeout=120) as resp:
+            raw = resp.read().decode("utf-8")
+    except url_error.HTTPError as exc:
+        details = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"OpenRouter HTTP error {exc.code}: {details}") from exc
+    except url_error.URLError as exc:
+        raise RuntimeError(f"OpenRouter request failed: {exc.reason}") from exc
+
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("OpenRouter returned non-JSON response") from exc
+
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError("OpenRouter response missing choices")
+
+    message = choices[0].get("message") or {}
+    content = message.get("content")
+    if not content:
+        raise RuntimeError("OpenRouter response missing message content")
+    return str(content)
 
 
 def generate(prompt: str, *, provider: str = "openrouter", model: Optional[str] = None) -> str:

@@ -63,6 +63,15 @@ streamlit run ui/app.py
   - `ML_UPGRADER_RUNTIME_CONFIG` to point at a custom config path
 - macOS archive artifacts (`__MACOSX` folders and `._filename` resource forks) and binary `.py` placeholders are automatically skipped during upgrades.
 
+### 6. RAG (Repository-Aware Retrieval)
+- RAG is enabled by default during file upgrades (Tier 3).
+- The index is built from your repository files plus learned successful migrations.
+- Storage path: `.ml-upgrader/rag/`.
+- Optional configuration via environment variables:
+  - `OPENAI_API_KEY`: use OpenAI embeddings (`text-embedding-3-small` by default)
+  - `ML_UPGRADER_PROJECT_ROOT`: override project root used for indexing
+- If `OPENAI_API_KEY` is not set, the system automatically falls back to local TF-IDF embeddings.
+
 ### Sample Legacy Project
 
 - The repository ships with `examples/sample_project` and a ready-to-upload

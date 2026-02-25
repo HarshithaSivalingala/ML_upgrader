@@ -1,341 +1,567 @@
-"""
-RAG Service with semantic embeddings.
-Finds relevant migration examples for better LLM prompts.
-"""
-import json
+"""RAG service for repository-aware retrieval during upgrades."""
+
+from __future__ import annotations
+
 import hashlib
-import numpy as np
+import json
 import os
+import re
+import time
 from pathlib import Path
-from typing import List, Dict, Optional
-import openai
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+try:
+    from openai import OpenAI
+except ModuleNotFoundError:  # pragma: no cover
+    OpenAI = None  # type: ignore[assignment]
+
+try:
+    from sklearn.feature_extraction.text import TfidfVectorizer
+except ModuleNotFoundError:  # pragma: no cover
+    TfidfVectorizer = None  # type: ignore[assignment]
+
+
+DEFAULT_ALLOWED_EXTENSIONS = {
+    ".py",
+    ".md",
+    ".txt",
+    ".rst",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".cfg",
+}
+
+DEFAULT_IGNORED_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".ml-upgrader",
+    "node_modules",
+    ".mypy_cache",
+    ".pytest_cache",
+}
 
 
 class RAGService:
-    """
-    Retrieval-Augmented Generation for code migration.
-    
-    Uses semantic embeddings to find similar code patterns.
-    """
-    
-    def __init__(self, config: dict = None):
+    """Repository-aware retrieval for grounded upgrade prompts."""
+
+    def __init__(self, config: Optional[dict] = None):
         self.config = config or {}
-        
-        # Storage
-        storage_path = self.config.get('rag_storage', '.ml-upgrader/rag')
-        self.storage = Path(storage_path)
+        self.storage = Path(self.config.get("rag_storage", ".ml-upgrader/rag"))
         self.storage.mkdir(parents=True, exist_ok=True)
-        
-        # Embedding provider
-        self.provider = self.config.get('embedding_provider', 'openai')
-        
-        if self.provider == 'openai':
-            api_key = os.getenv('OPENAI_API_KEY')
-            if not api_key:
-                print("⚠️ Warning: OPENAI_API_KEY not found. RAG disabled.")
-                self.provider = None
-            else:
-                self.client = openai.OpenAI(api_key=api_key)
-                self.model = 'text-embedding-3-small'  # Cheap: $0.02/1M tokens
-        
-        # Load data
+
+        self.project_root = Path(
+            self.config.get("project_root")
+            or os.getenv("ML_UPGRADER_PROJECT_ROOT")
+            or os.getcwd()
+        ).resolve()
+        self.allowed_extensions = set(
+            self.config.get("allowed_extensions", list(DEFAULT_ALLOWED_EXTENSIONS))
+        )
+        self.ignored_dirs = set(self.config.get("ignored_dirs", list(DEFAULT_IGNORED_DIRS)))
+        self.max_file_size = int(self.config.get("max_file_size_bytes", 350_000))
+        self.chunk_size = int(self.config.get("chunk_size_chars", 1400))
+        self.chunk_overlap = int(self.config.get("chunk_overlap_chars", 220))
+        self.openai_embedding_model = self.config.get("embedding_model", "text-embedding-3-small")
+
+        self.examples_path = self.storage / "examples.json"
+        self.chunks_path = self.storage / "chunks.json"
+        self.embeddings_path = self.storage / "embeddings.npy"
+        self.meta_path = self.storage / "index_meta.json"
+        self.vectorizer_path = self.storage / "tfidf_vectorizer.json"
+
         self.examples = self._load_examples()
-        self.embeddings = self._load_embeddings()
-        
-        # Build index if needed
-        if self.provider and len(self.embeddings) != len(self.examples):
-            self._build_embeddings()
-    
-    def retrieve_examples(
-        self, 
-        code: str, 
-        framework: str, 
-        top_k: int = 3
-    ) -> List[Dict]:
-        """
-        Find semantically similar examples.
-        
-        Args:
-            code: Code to find examples for
-            framework: Filter by framework
-            top_k: Number of examples to return
-            
-        Returns:
-            List of similar examples with similarity scores
-        """
-        if not self.provider:
-            # Fallback: return all framework examples
-            return [ex for ex in self.examples if ex['framework'] == framework][:top_k]
-        
-        # Filter by framework
-        fw_examples = [
-            (i, ex) for i, ex in enumerate(self.examples) 
-            if ex['framework'] == framework
-        ]
-        
-        if not fw_examples:
-            return []
-        
-        # Get indices and embeddings
-        indices = [i for i, _ in fw_examples]
-        fw_embeddings = np.array([self.embeddings[i] for i in indices])
-        
-        # Embed query code
-        code_embedding = self._embed(code)
-        if code_embedding is None:
-            return [ex for _, ex in fw_examples][:top_k]
-        
-        # Calculate similarity
-        similarities = self._cosine_similarity(code_embedding, fw_embeddings)
-        
-        # Get top-k
-        top_idx = np.argsort(similarities)[-top_k:][::-1]
-        
-        # Build results
-        results = []
-        for idx in top_idx:
-            if similarities[idx] > 0.3:  # Similarity threshold
-                orig_idx = indices[idx]
-                results.append({
-                    **self.examples[orig_idx],
-                    'similarity': float(similarities[idx])
-                })
-        
-        return results if results else [ex for _, ex in fw_examples][:top_k]
-    
-    def add_example(
-        self, 
-        before: str, 
-        after: str, 
-        pattern: str,
-        framework: str,
-        description: str = None
-    ):
-        """
-        Add a new example from successful migration.
-        Learns over time!
-        """
-        # Generate ID
-        ex_id = hashlib.sha256(before.encode()).hexdigest()[:12]
-        example_id = f"{framework}_{pattern}_{ex_id}"
-        
-        # Check duplicate
-        if any(ex['id'] == example_id for ex in self.examples):
+        self._chunks: List[Dict] = []
+        self._embeddings: Optional[np.ndarray] = None
+        self._vectorizer = None
+        self._provider = self._select_provider()
+        self._openai_client = self._create_openai_client() if self._provider == "openai" else None
+        self._index_dirty = True
+
+        self._load_index_from_disk()
+        self.ensure_index()
+
+    def ensure_index(self, force: bool = False) -> None:
+        """Build index if missing/stale."""
+        if force or self._index_dirty or not self._chunks or self._embeddings is None:
+            self.index_repository(force=force)
+
+    def index_repository(self, force: bool = False) -> None:
+        """Index repository files and learned examples."""
+        file_meta = self._collect_file_metadata()
+        current_fingerprint = self._hash_text(json.dumps(file_meta, sort_keys=True))
+
+        if not force and self._is_index_fresh(current_fingerprint):
+            self._index_dirty = False
             return
-        
-        # Create example
-        example = {
-            'id': example_id,
-            'before': before,
-            'after': after,
-            'pattern': pattern,
-            'framework': framework,
-            'description': description or f"{framework} - {pattern}"
-        }
-        
-        # Add to examples
-        self.examples.append(example)
-        
-        # Generate embedding
-        if self.provider:
-            embedding = self._embed(before)
-            if embedding is not None:
-                self.embeddings.append(embedding)
-        
-        # Save
-        self._save_examples()
-        if self.provider:
-            self._save_embeddings()
-        
-        print(f"📚 Learned new pattern: {pattern}")
-    
-    def _embed(self, text: str) -> Optional[np.ndarray]:
-        """Generate embedding for text."""
-        if not self.provider:
-            return None
-        
-        try:
-            if self.provider == 'openai':
-                response = self.client.embeddings.create(
-                    model=self.model,
-                    input=text
-                )
-                return np.array(response.data[0].embedding)
-        except Exception as e:
-            print(f"⚠️ Embedding failed: {e}")
-            return None
-    
-    def _cosine_similarity(
-        self, 
-        vec1: np.ndarray, 
-        vec2: np.ndarray
-    ) -> np.ndarray:
-        """Calculate cosine similarity."""
-        # Normalize
-        vec1_norm = vec1 / np.linalg.norm(vec1)
-        vec2_norm = vec2 / np.linalg.norm(vec2, axis=1, keepdims=True)
-        
-        # Dot product
-        return np.dot(vec2_norm, vec1_norm)
-    
-    def _build_embeddings(self):
-        """Build embeddings for all examples."""
-        print(f"🔄 Building embeddings for {len(self.examples)} examples...")
-        
-        self.embeddings = []
-        for ex in self.examples:
-            embedding = self._embed(ex['before'])
-            if embedding is not None:
-                self.embeddings.append(embedding)
-        
-        self._save_embeddings()
-        print(f"✅ Embeddings built")
-    
-    def _load_examples(self) -> List[Dict]:
-        """Load examples from disk or use built-in."""
-        file = self.storage / 'examples.json'
-        
-        if file.exists():
-            with open(file) as f:
-                return json.load(f)
-        
-        # Built-in starter examples
+
+        chunks = self._build_repo_chunks(file_meta)
+        chunks.extend(self._build_example_chunks())
+
+        if not chunks:
+            self._chunks = []
+            self._embeddings = np.zeros((0, 0), dtype=np.float32)
+            self._save_index([], np.zeros((0, 0), dtype=np.float32), current_fingerprint)
+            self._index_dirty = False
+            return
+
+        texts = [chunk["content"] for chunk in chunks]
+        embeddings = self._embed_texts(texts)
+
+        self._chunks = chunks
+        self._embeddings = embeddings
+        self._save_index(chunks, embeddings, current_fingerprint)
+        self._index_dirty = False
+
+    def retrieve_context(
+        self,
+        query: str,
+        framework: Optional[str] = None,
+        top_k: int = 5,
+        min_score: float = 0.08,
+    ) -> List[Dict]:
+        """Retrieve semantically relevant chunks with source metadata."""
+        self.ensure_index()
+        if not query.strip():
+            return []
+        if self._embeddings is None or self._embeddings.size == 0 or not self._chunks:
+            return []
+
+        query_vec = self._embed_query(query)
+        if query_vec is None or query_vec.size == 0:
+            return []
+
+        scores = self._cosine_scores(query_vec, self._embeddings)
+
+        candidates: List[Tuple[int, float]] = []
+        for idx, score in enumerate(scores):
+            chunk = self._chunks[idx]
+            if framework and chunk.get("framework") not in (framework, "unknown"):
+                continue
+            if score >= min_score:
+                candidates.append((idx, float(score)))
+
+        if not candidates:
+            ranked = np.argsort(scores)[::-1][:top_k]
+            candidates = [(int(idx), float(scores[idx])) for idx in ranked]
+
+        deduped: List[Dict] = []
+        seen = set()
+        for idx, score in sorted(candidates, key=lambda item: item[1], reverse=True):
+            chunk = self._chunks[idx]
+            source_key = (chunk["source"], chunk["start_line"], chunk["end_line"])
+            if source_key in seen:
+                continue
+            seen.add(source_key)
+
+            deduped.append(
+                {
+                    "id": chunk["id"],
+                    "source": chunk["source"],
+                    "kind": chunk["kind"],
+                    "framework": chunk["framework"],
+                    "content": chunk["content"],
+                    "start_line": chunk["start_line"],
+                    "end_line": chunk["end_line"],
+                    "score": score,
+                }
+            )
+            if len(deduped) >= top_k:
+                break
+
+        return deduped
+
+    def retrieve_examples(self, code: str, framework: str, top_k: int = 3) -> List[Dict]:
+        """Compatibility wrapper for legacy example retrieval call sites."""
+        contexts = self.retrieve_context(code, framework=framework, top_k=top_k, min_score=0.0)
         return [
             {
-                'id': 'tf_session_001',
-                'before': '''with tf.Session() as sess:
-    sess.run(tf.global_variables_initializer())
-    for epoch in range(100):
-        _, loss = sess.run([train_op, loss_op], feed_dict={x: batch_x, y: batch_y})
-        print(f"Loss: {loss}")''',
-                'after': '''# Eager execution - no session needed
-for epoch in range(100):
-    with tf.GradientTape() as tape:
-        loss = loss_fn(model(batch_x), batch_y)
-    gradients = tape.gradient(loss, model.trainable_variables)
-    optimizer.apply_gradients(zip(gradients, model.trainable_variables))
-    print(f"Loss: {loss}")''',
-                'pattern': 'session_removal',
-                'framework': 'tensorflow',
-                'description': 'Remove Session and convert to eager execution with GradientTape'
-            },
-            {
-                'id': 'tf_placeholder_001',
-                'before': '''x = tf.placeholder(tf.float32, [None, 784], name='input')
-y = tf.placeholder(tf.float32, [None, 10], name='labels')
-
-logits = model(x)
-loss = tf.nn.softmax_cross_entropy_with_logits(labels=y, logits=logits)''',
-                'after': '''@tf.function
-def train_step(x, y):
-    # x and y are now function parameters
-    with tf.GradientTape() as tape:
-        logits = model(x)
-        loss = tf.nn.softmax_cross_entropy_with_logits(labels=y, logits=logits)
-    return loss''',
-                'pattern': 'placeholder_to_param',
-                'framework': 'tensorflow',
-                'description': 'Convert placeholders to function parameters'
-            },
-            {
-                'id': 'tf_get_variable_001',
-                'before': '''W = tf.get_variable('weights', shape=[784, 10], 
-                         initializer=tf.glorot_uniform_initializer())
-b = tf.get_variable('bias', shape=[10], initializer=tf.zeros_initializer())''',
-                'after': '''W = tf.Variable(
-    tf.keras.initializers.GlorotUniform()([784, 10]), 
-    name='weights'
-)
-b = tf.Variable(tf.zeros([10]), name='bias')''',
-                'pattern': 'get_variable_to_variable',
-                'framework': 'tensorflow',
-                'description': 'Convert tf.get_variable to tf.Variable with proper initializers'
-            },
-            {
-                'id': 'tf_slim_dataset_001',
-                'before': '''from datasets import flowers
-import tensorflow.contrib.slim as slim
-
-dataset = flowers.get_split('train', FLAGS.dataset_dir)
-provider = slim.dataset_data_provider.DatasetDataProvider(
-    dataset,
-    common_queue_capacity=2 * FLAGS.batch_size,
-    common_queue_min=FLAGS.batch_size
-)
-images, labels = provider.get(['image', 'label'])''',
-                'after': '''import os
-import tensorflow as tf
-
-# Get file paths
-file_pattern = os.path.join(FLAGS.dataset_dir, 'flowers_train_*.tfrecord')
-filenames = tf.io.gfile.glob(file_pattern)
-
-# Create dataset
-dataset = tf.data.TFRecordDataset(filenames)
-
-def parse_fn(example):
-    features = {
-        'image/encoded': tf.io.FixedLenFeature([], tf.string),
-        'image/class/label': tf.io.FixedLenFeature([], tf.int64),
-    }
-    parsed = tf.io.parse_single_example(example, features)
-    image = tf.io.decode_image(parsed['image/encoded'], channels=3)
-    label = parsed['image/class/label']
-    return image, label
-
-# Map and batch
-dataset = dataset.map(parse_fn, num_parallel_calls=tf.data.AUTOTUNE)
-dataset = dataset.batch(FLAGS.batch_size)
-dataset = dataset.prefetch(tf.data.AUTOTUNE)
-
-# Iterate
-for images, labels in dataset:
-    # Training loop
-    pass''',
-                'pattern': 'slim_to_tfdata',
-                'framework': 'tensorflow',
-                'description': 'Convert slim dataset loading to tf.data.Dataset pipeline'
-            },
-            {
-                'id': 'tf_optimizer_001',
-                'before': '''optimizer = tf.train.GradientDescentOptimizer(learning_rate=0.01)
-train_op = optimizer.minimize(loss)
-
-with tf.Session() as sess:
-    sess.run(train_op)''',
-                'after': '''optimizer = tf.keras.optimizers.SGD(learning_rate=0.01)
-
-# In training loop:
-with tf.GradientTape() as tape:
-    loss = compute_loss()
-    
-gradients = tape.gradient(loss, model.trainable_variables)
-optimizer.apply_gradients(zip(gradients, model.trainable_variables))''',
-                'pattern': 'optimizer_update',
-                'framework': 'tensorflow',
-                'description': 'Update optimizer to TF2 style with GradientTape'
-            },
+                "id": item["id"],
+                "before": item["content"],
+                "after": "",
+                "pattern": item["kind"],
+                "framework": item["framework"],
+                "description": item["source"],
+                "similarity": item["score"],
+                "source": item["source"],
+                "start_line": item["start_line"],
+                "end_line": item["end_line"],
+            }
+            for item in contexts
         ]
-    
-    def _save_examples(self):
-        """Save examples to disk."""
-        with open(self.storage / 'examples.json', 'w') as f:
-            json.dump(self.examples, f, indent=2)
-    
-    def _load_embeddings(self) -> List[np.ndarray]:
-        """Load embeddings from disk."""
-        file = self.storage / 'embeddings.npy'
-        if file.exists():
+
+    def add_example(
+        self,
+        before: str,
+        after: str,
+        pattern: str,
+        framework: str,
+        description: Optional[str] = None,
+    ) -> None:
+        """Store a successful migration pair and mark index dirty."""
+        digest = self._hash_text(before + "\n" + after)[:12]
+        example_id = f"{framework}_{pattern}_{digest}"
+        if any(ex["id"] == example_id for ex in self.examples):
+            return
+
+        self.examples.append(
+            {
+                "id": example_id,
+                "before": before,
+                "after": after,
+                "pattern": pattern,
+                "framework": framework,
+                "description": description or f"{framework}: {pattern}",
+            }
+        )
+        self._save_examples()
+        self._index_dirty = True
+
+    def _load_examples(self) -> List[Dict]:
+        if self.examples_path.exists():
             try:
-                return list(np.load(file, allow_pickle=True))
-            except:
-                return []
+                with self.examples_path.open("r", encoding="utf-8") as handle:
+                    payload = json.load(handle)
+                    if isinstance(payload, list):
+                        return payload
+            except (OSError, ValueError):
+                pass
         return []
-    
-    def _save_embeddings(self):
-        """Save embeddings to disk."""
-        if self.embeddings:
-            np.save(
-                self.storage / 'embeddings.npy', 
-                np.array(self.embeddings, dtype=object)
+
+    def _save_examples(self) -> None:
+        with self.examples_path.open("w", encoding="utf-8") as handle:
+            json.dump(self.examples, handle, indent=2)
+
+    def _select_provider(self) -> str:
+        configured = (self.config.get("embedding_provider") or "auto").lower()
+        if configured == "openai":
+            return "openai"
+        if configured == "tfidf":
+            return "tfidf"
+        if configured == "hash":
+            return "hash"
+        if OpenAI is not None and os.getenv("OPENAI_API_KEY"):
+            return "openai"
+        if TfidfVectorizer is not None:
+            return "tfidf"
+        return "hash"
+
+    def _create_openai_client(self):
+        if OpenAI is None:
+            return None
+        api_key = os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            return None
+        try:
+            return OpenAI(api_key=api_key)
+        except Exception:
+            return None
+
+    def _is_index_fresh(self, fingerprint: str) -> bool:
+        if not self.meta_path.exists() or not self.chunks_path.exists() or not self.embeddings_path.exists():
+            return False
+        try:
+            with self.meta_path.open("r", encoding="utf-8") as handle:
+                meta = json.load(handle)
+            return (
+                meta.get("project_root") == str(self.project_root)
+                and meta.get("file_fingerprint") == fingerprint
+                and int(meta.get("chunk_size_chars", -1)) == self.chunk_size
+                and int(meta.get("chunk_overlap_chars", -1)) == self.chunk_overlap
+                and meta.get("provider") == self._provider
             )
+        except (OSError, ValueError):
+            return False
+
+    def _load_index_from_disk(self) -> None:
+        try:
+            if self.chunks_path.exists():
+                with self.chunks_path.open("r", encoding="utf-8") as handle:
+                    payload = json.load(handle)
+                    if isinstance(payload, list):
+                        self._chunks = payload
+            if self.embeddings_path.exists():
+                self._embeddings = np.load(self.embeddings_path)
+            self._load_tfidf_vectorizer()
+            self._index_dirty = self._provider == "tfidf" and self._vectorizer is None
+        except Exception:
+            self._chunks = []
+            self._embeddings = None
+            self._vectorizer = None
+            self._index_dirty = True
+
+    def _save_index(self, chunks: List[Dict], embeddings: np.ndarray, fingerprint: str) -> None:
+        with self.chunks_path.open("w", encoding="utf-8") as handle:
+            json.dump(chunks, handle, ensure_ascii=True, indent=2)
+        np.save(self.embeddings_path, embeddings.astype(np.float32))
+
+        meta = {
+            "project_root": str(self.project_root),
+            "provider": self._provider,
+            "chunk_size_chars": self.chunk_size,
+            "chunk_overlap_chars": self.chunk_overlap,
+            "file_fingerprint": fingerprint,
+            "indexed_at": int(time.time()),
+            "embedding_model": self.openai_embedding_model if self._provider == "openai" else self._provider,
+        }
+        with self.meta_path.open("w", encoding="utf-8") as handle:
+            json.dump(meta, handle, indent=2)
+
+        if self._provider == "tfidf":
+            self._save_tfidf_vectorizer()
+
+    def _collect_file_metadata(self) -> List[Dict]:
+        files: List[Dict] = []
+        if not self.project_root.exists():
+            return files
+
+        for path in self.project_root.rglob("*"):
+            if not path.is_file():
+                continue
+            if any(part in self.ignored_dirs for part in path.parts):
+                continue
+            if path.suffix.lower() not in self.allowed_extensions:
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            if stat.st_size == 0 or stat.st_size > self.max_file_size:
+                continue
+            files.append(
+                {
+                    "path": str(path),
+                    "rel_path": str(path.relative_to(self.project_root)),
+                    "size": int(stat.st_size),
+                    "mtime_ns": int(stat.st_mtime_ns),
+                }
+            )
+        files.sort(key=lambda item: item["rel_path"])
+        return files
+
+    def _build_repo_chunks(self, file_meta: Sequence[Dict]) -> List[Dict]:
+        chunks: List[Dict] = []
+        for file_info in file_meta:
+            text = self._safe_read_text(Path(file_info["path"]))
+            if not text or self._looks_binary(text):
+                continue
+            framework = self._detect_framework(text)
+            for idx, (chunk_text, start_line, end_line) in enumerate(self._split_into_chunks(text)):
+                chunk_id = self._hash_text(f"{file_info['rel_path']}:{idx}:{chunk_text[:100]}")
+                chunks.append(
+                    {
+                        "id": chunk_id,
+                        "source": file_info["rel_path"],
+                        "kind": "repo",
+                        "framework": framework,
+                        "content": chunk_text,
+                        "start_line": start_line,
+                        "end_line": end_line,
+                    }
+                )
+        return chunks
+
+    def _build_example_chunks(self) -> List[Dict]:
+        chunks: List[Dict] = []
+        for example in self.examples:
+            framework = example.get("framework", "unknown")
+            example_id = example.get("id", self._hash_text(json.dumps(example, sort_keys=True))[:12])
+            before = (example.get("before") or "").strip()
+            after = (example.get("after") or "").strip()
+            if before:
+                chunks.append(
+                    {
+                        "id": f"{example_id}:before",
+                        "source": f"learned_example/{example_id}",
+                        "kind": "example_before",
+                        "framework": framework,
+                        "content": before,
+                        "start_line": 1,
+                        "end_line": before.count("\n") + 1,
+                    }
+                )
+            if after:
+                chunks.append(
+                    {
+                        "id": f"{example_id}:after",
+                        "source": f"learned_example/{example_id}",
+                        "kind": "example_after",
+                        "framework": framework,
+                        "content": after,
+                        "start_line": 1,
+                        "end_line": after.count("\n") + 1,
+                    }
+                )
+        return chunks
+
+    def _split_into_chunks(self, text: str) -> List[Tuple[str, int, int]]:
+        lines = text.splitlines()
+        if not lines:
+            return []
+
+        chunks: List[Tuple[str, int, int]] = []
+        start = 0
+        total = len(lines)
+        while start < total:
+            current_chars = 0
+            end = start
+            while end < total:
+                extra = len(lines[end]) + 1
+                if current_chars + extra > self.chunk_size and end > start:
+                    break
+                current_chars += extra
+                end += 1
+
+            chunk_text = "\n".join(lines[start:end]).strip()
+            if chunk_text:
+                chunks.append((chunk_text, start + 1, end))
+
+            if end >= total:
+                break
+
+            overlap_chars = 0
+            rewind = end
+            while rewind > start and overlap_chars < self.chunk_overlap:
+                rewind -= 1
+                overlap_chars += len(lines[rewind]) + 1
+            start = max(rewind, start + 1)
+
+        return chunks
+
+    def _embed_texts(self, texts: Sequence[str]) -> np.ndarray:
+        if self._provider == "openai" and self._openai_client is not None:
+            vectors = self._embed_texts_openai(texts)
+            if vectors is not None:
+                return vectors
+            self._provider = "tfidf" if TfidfVectorizer is not None else "hash"
+
+        if self._provider == "tfidf":
+            return self._embed_texts_tfidf(texts)
+
+        return self._embed_texts_hash(texts)
+
+    def _embed_query(self, query: str) -> Optional[np.ndarray]:
+        if self._provider == "openai" and self._openai_client is not None:
+            try:
+                response = self._openai_client.embeddings.create(
+                    model=self.openai_embedding_model,
+                    input=query,
+                )
+                return np.asarray(response.data[0].embedding, dtype=np.float32)
+            except Exception:
+                self._provider = "tfidf" if TfidfVectorizer is not None else "hash"
+
+        if self._provider == "tfidf":
+            if self._vectorizer is None:
+                return None
+            vec = self._vectorizer.transform([query]).toarray()
+            return np.asarray(vec[0], dtype=np.float32)
+
+        return self._embed_texts_hash([query])[0]
+
+    def _embed_texts_openai(self, texts: Sequence[str]) -> Optional[np.ndarray]:
+        if self._openai_client is None:
+            return None
+        vectors: List[List[float]] = []
+        batch_size = 64
+        try:
+            for i in range(0, len(texts), batch_size):
+                batch = list(texts[i : i + batch_size])
+                response = self._openai_client.embeddings.create(
+                    model=self.openai_embedding_model,
+                    input=batch,
+                )
+                vectors.extend(item.embedding for item in response.data)
+            return np.asarray(vectors, dtype=np.float32)
+        except Exception:
+            return None
+
+    def _embed_texts_tfidf(self, texts: Sequence[str]) -> np.ndarray:
+        if TfidfVectorizer is None:
+            return self._embed_texts_hash(texts)
+        self._vectorizer = TfidfVectorizer(max_features=50_000, ngram_range=(1, 2), lowercase=True)
+        matrix = self._vectorizer.fit_transform(texts)
+        return np.asarray(matrix.toarray(), dtype=np.float32)
+
+    def _embed_texts_hash(self, texts: Sequence[str]) -> np.ndarray:
+        dim = 1024
+        matrix = np.zeros((len(texts), dim), dtype=np.float32)
+        for row_idx, text in enumerate(texts):
+            tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]{1,30}", text.lower())
+            if not tokens:
+                continue
+            for token in tokens:
+                digest = int(hashlib.sha256(token.encode("utf-8")).hexdigest(), 16)
+                col = digest % dim
+                matrix[row_idx, col] += 1.0
+            norm = np.linalg.norm(matrix[row_idx])
+            if norm > 0:
+                matrix[row_idx] /= norm
+        return matrix
+
+    def _save_tfidf_vectorizer(self) -> None:
+        if self._vectorizer is None:
+            return
+        if not hasattr(self._vectorizer, "vocabulary_") or not hasattr(self._vectorizer, "idf_"):
+            return
+        payload = {
+            "vocabulary": self._vectorizer.vocabulary_,
+            "idf": self._vectorizer.idf_.tolist(),
+        }
+        with self.vectorizer_path.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+
+    def _load_tfidf_vectorizer(self) -> None:
+        # Rebuilding TF-IDF is more reliable than restoring internals from disk.
+        self._vectorizer = None
+
+    @staticmethod
+    def _cosine_scores(query_vec: np.ndarray, matrix: np.ndarray) -> np.ndarray:
+        if matrix.size == 0:
+            return np.array([], dtype=np.float32)
+        query_norm = np.linalg.norm(query_vec)
+        if query_norm == 0:
+            return np.zeros(matrix.shape[0], dtype=np.float32)
+
+        matrix_norms = np.linalg.norm(matrix, axis=1)
+        denom = (matrix_norms * query_norm) + 1e-8
+        return np.dot(matrix, query_vec) / denom
+
+    @staticmethod
+    def _hash_text(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _safe_read_text(path: Path) -> str:
+        try:
+            return path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            try:
+                return path.read_text(encoding="latin-1")
+            except OSError:
+                return ""
+        except OSError:
+            return ""
+
+    @staticmethod
+    def _looks_binary(text: str) -> bool:
+        return "\x00" in text
+
+    @staticmethod
+    def _detect_framework(text: str) -> str:
+        lowered = text.lower()
+        if "tensorflow" in lowered or "import tf" in lowered:
+            return "tensorflow"
+        if "torch" in lowered or "pytorch" in lowered:
+            return "pytorch"
+        if "jax" in lowered:
+            return "jax"
+        if "numpy" in lowered or "import np" in lowered:
+            return "numpy"
+        return "unknown"

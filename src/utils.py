@@ -347,14 +347,14 @@ def build_prompt(code: str, error: Optional[str] = None) -> str:
     """Build migration prompt for LLM."""
 
     base_prompt = (
-        "You are a senior machine learning infrastructure engineer.\n"
-        "Upgrade this Python file to TensorFlow 2.x.\n\n"
+        "You are an expert Python ML migration assistant.\n"
+        "Upgrade this Python file to the latest stable APIs for the libraries already present.\n\n"
         "STRICT RULES:\n"
         "- Preserve all functionality exactly\n"
         "- Do NOT change architecture\n"
         "- Do NOT convert frameworks\n"
         "- Remove deprecated APIs\n"
-        "- Return FULL file only\n"
+        "- Return the FULL file only\n"
         "- No explanations\n\n"
         "Return output inside a single ```python block.\n\n"
     )
@@ -362,7 +362,7 @@ def build_prompt(code: str, error: Optional[str] = None) -> str:
     if error:
         return (
             f"{base_prompt}\n"
-            f"The previous upgrade failed with:\n{error}\n\n"
+            f"The previous upgrade failed with this error:\n{error}\n\n"
             f"Fix the issue and return full file.\n\n"
             f"Code:\n{code}"
         )
@@ -380,7 +380,7 @@ def build_prompt_with_context(
     prompt = build_prompt(code, error=None)
 
     if dependency_context:
-        prompt += "\n\nDEPENDENCY INTERFACES:\n"
+        prompt += "\n\nDEPENDENCY INTERFACES (authoritative):\n"
 
         for dep_path, interface in dependency_context.items():
             dep_name = os.path.basename(dep_path)
@@ -395,9 +395,75 @@ def build_prompt_with_context(
         )
 
     if error:
-        prompt += f"\n\nPrevious error:\n{error}"
+        prompt += f"\n\nThe previous upgrade failed with this error:\n{error}"
 
     return prompt
+
+
+def build_prompt_with_rag(
+    code: str,
+    retrieved_context: List[Dict],
+    error: Optional[str] = None,
+    dependency_context: Optional[Dict[str, str]] = None,
+) -> str:
+    """Build migration prompt grounded in retrieved repository context."""
+
+    prompt = build_prompt(code, error=None)
+
+    if retrieved_context:
+        prompt += "\n\nRETRIEVED REPOSITORY CONTEXT:\n"
+        prompt += "Use this context when relevant. If context conflicts with guesses, trust context.\n"
+        for idx, item in enumerate(retrieved_context, start=1):
+            source = item.get("source", "unknown")
+            start_line = item.get("start_line", "?")
+            end_line = item.get("end_line", "?")
+            score = item.get("score", 0.0)
+            snippet = (item.get("content") or "").strip()
+            prompt += (
+                f"\n[{idx}] {source}:{start_line}-{end_line} (relevance={score:.3f})\n"
+                f"{snippet}\n"
+            )
+
+    if dependency_context:
+        prompt += "\n\nDEPENDENCY INTERFACES (authoritative):\n"
+        for dep_path, interface in dependency_context.items():
+            dep_name = os.path.basename(dep_path)
+            prompt += f"\n--- {dep_name} ---\n"
+            prompt += interface or "(no public interface)\n"
+        prompt += (
+            "\nIMPORTANT:\n"
+            "- Match these interfaces exactly\n"
+            "- Do not change signatures\n"
+            "- Preserve return types\n"
+        )
+
+    if error:
+        prompt += f"\n\nThe previous upgrade failed with this error:\n{error}"
+
+    prompt += f"\n\nCode:\n{code}"
+    return prompt
+
+
+def detect_tf1_usage(code: str) -> Optional[str]:
+    """Detect likely TensorFlow 1.x patterns that require migration."""
+    lowered = (code or "").lower()
+    checks = [
+        ("tf.compat.v1", "compat.v1 APIs"),
+        ("tf.session", "Session-based execution"),
+        ("tf.placeholder", "placeholder tensors"),
+        ("feed_dict", "feed_dict usage"),
+        ("disable_v2_behavior", "compat mode disable_v2_behavior"),
+        ("disable_eager_execution", "disabled eager execution"),
+        ("tf.estimator", "Estimator APIs"),
+        ("tf.keras.input", "tf.keras.Input without explicit tf.keras.Model wiring"),
+        ("tf.keras.backend.set_session", "legacy Keras backend session"),
+    ]
+
+    hits = [label for needle, label in checks if needle in lowered]
+    if not hits:
+        return None
+
+    return "Detected TensorFlow 1.x migration risks: " + ", ".join(hits)
 
 def extract_api_changes(old_code: str, new_code: str) -> List[str]:
     """Extract API changes between old and new code"""
