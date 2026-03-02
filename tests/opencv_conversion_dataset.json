@@ -1,0 +1,47 @@
+[
+  {
+    "id": "opencv_01_imread_flag",
+    "category": "io",
+    "opencv_old": "import cv2\n\nimg = cv2.imread('frame.jpg', cv2.CV_LOAD_IMAGE_COLOR)\nprint(img.shape)",
+    "opencv_new": "import cv2\n\nimg = cv2.imread('frame.jpg', cv2.IMREAD_COLOR)\nprint(img.shape)",
+    "expected_changes": [
+      "Replace cv2.CV_LOAD_IMAGE_COLOR with cv2.IMREAD_COLOR"
+    ]
+  },
+  {
+    "id": "opencv_02_find_contours_unpack",
+    "category": "contours",
+    "opencv_old": "import cv2\n\n_, contours, hierarchy = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)\nprint(len(contours))",
+    "opencv_new": "import cv2\n\ncontours, hierarchy = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)\nprint(len(contours))",
+    "expected_changes": [
+      "Update findContours unpacking to OpenCV 4 signature"
+    ]
+  },
+  {
+    "id": "opencv_03_boxpoints",
+    "category": "geometry",
+    "opencv_old": "import cv2\nimport numpy as np\n\nrect = cv2.minAreaRect(cnt)\nbox = cv2.cv.BoxPoints(rect)\nbox = np.int0(box)\nprint(box)",
+    "opencv_new": "import cv2\nimport numpy as np\n\nrect = cv2.minAreaRect(cnt)\nbox = cv2.boxPoints(rect)\nbox = np.int0(box)\nprint(box)",
+    "expected_changes": [
+      "Replace cv2.cv.BoxPoints with cv2.boxPoints"
+    ]
+  },
+  {
+    "id": "opencv_04_waitkey",
+    "category": "video_loop",
+    "opencv_old": "import cv2\n\nwhile True:\n    key = cv2.waitKey(1)\n    if key == ord('q'):\n        break",
+    "opencv_new": "import cv2\n\nwhile True:\n    key = cv2.waitKey(1) & 0xFF\n    if key == ord('q'):\n        break",
+    "expected_changes": [
+      "Use masked waitKey comparison"
+    ]
+  },
+  {
+    "id": "opencv_05_resize_interp",
+    "category": "preprocessing",
+    "opencv_old": "import cv2\n\nresized = cv2.resize(image, (640, 640))\nprint(resized.shape)",
+    "opencv_new": "import cv2\n\nresized = cv2.resize(image, (640, 640), interpolation=cv2.INTER_LINEAR)\nprint(resized.shape)",
+    "expected_changes": [
+      "Set interpolation explicitly in resize"
+    ]
+  }
+]

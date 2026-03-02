@@ -1,0 +1,97 @@
+{
+  "framework": "opencv",
+  "mode": "reference",
+  "dataset": "tests/opencv_conversion_dataset.json",
+  "summary": {
+    "total_samples": 5,
+    "success_rate_pct": 100.0,
+    "syntax_pass_rate_pct": 100.0,
+    "banned_api_removed_rate_pct": 100.0,
+    "signature_preservation_rate_pct": 100.0,
+    "framework_validation_pass_rate_pct": 100.0,
+    "reference_ast_match_rate_pct": 100.0,
+    "average_minimal_diff_score": 0.5762
+  },
+  "samples": [
+    {
+      "sample_id": "opencv_01_imread_flag",
+      "category": "io",
+      "framework": "opencv",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.5,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "opencv_02_find_contours_unpack",
+      "category": "contours",
+      "framework": "opencv",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.5,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "opencv_03_boxpoints",
+      "category": "geometry",
+      "framework": "opencv",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.7142857142857143,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "opencv_04_waitkey",
+      "category": "video_loop",
+      "framework": "opencv",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.6666666666666667,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "opencv_05_resize_interp",
+      "category": "preprocessing",
+      "framework": "opencv",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.5,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    }
+  ]
+}

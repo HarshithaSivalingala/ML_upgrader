@@ -1,0 +1,289 @@
+[
+  {
+    "id": "pt_mig_variable_removal_001",
+    "pattern_name": "autograd_variable_removal",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Remove torch.autograd.Variable wrappers and use plain tensors with requires_grad where needed.",
+    "before_code": "from torch.autograd import Variable\nx = Variable(torch.randn(8, 16), requires_grad=True)\nw = Variable(torch.randn(16, 4), requires_grad=True)\nout = torch.mm(x, w)",
+    "after_code": "x = torch.randn(8, 16, requires_grad=True)\nw = torch.randn(16, 4, requires_grad=True)\nout = torch.mm(x, w)",
+    "constraints": [
+      "Preserve gradient flow",
+      "No architecture change",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "autograd",
+      "variable"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "model",
+      "risk": "low"
+    },
+    "confidence_score": 0.97
+  },
+  {
+    "id": "pt_mig_data_detach_001",
+    "pattern_name": "tensor_data_access_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Replace unsafe .data tensor access with .detach() or .item() according to scalar/non-scalar use.",
+    "before_code": "loss = criterion(pred, target)\nloss.backward()\nprint(loss.data[0])\nprint(pred.data.cpu().numpy())",
+    "after_code": "loss = criterion(pred, target)\nloss.backward()\nprint(loss.item())\nprint(pred.detach().cpu().numpy())",
+    "constraints": [
+      "Preserve logging semantics",
+      "Do not alter backward pass",
+      "Keep tensor device path unchanged"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "tensor.data",
+      "detach",
+      "item"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "low"
+    },
+    "confidence_score": 0.96
+  },
+  {
+    "id": "pt_mig_volatile_001",
+    "pattern_name": "volatile_to_no_grad",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Migrate deprecated volatile=True inference to torch.no_grad context.",
+    "before_code": "from torch.autograd import Variable\nmodel.eval()\nx = Variable(torch.randn(1, 3, 224, 224), volatile=True)\nout = model(x)\nprint(out.data)",
+    "after_code": "model.eval()\nwith torch.no_grad():\n    x = torch.randn(1, 3, 224, 224)\n    out = model(x)\nprint(out.detach())",
+    "constraints": [
+      "Keep eval mode and inference semantics",
+      "No training graph construction in inference path",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "volatile",
+      "no_grad",
+      "inference"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "inference",
+      "risk": "low"
+    },
+    "confidence_score": 0.97
+  },
+  {
+    "id": "pt_mig_cuda_constructor_001",
+    "pattern_name": "legacy_cuda_tensor_constructor_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Replace torch.cuda.FloatTensor constructors with explicit factory ops using device and dtype.",
+    "before_code": "def allocate(batch, dim):\n    x = torch.cuda.FloatTensor(batch, dim)\n    x.zero_()\n    return x",
+    "after_code": "def allocate(batch, dim):\n    x = torch.zeros((batch, dim), device='cuda', dtype=torch.float32)\n    return x",
+    "constraints": [
+      "Preserve tensor shape",
+      "Preserve CUDA placement",
+      "No behavior change beyond constructor API"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "cuda",
+      "tensor_factory",
+      "dtype"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "tensor_allocation",
+      "risk": "low"
+    },
+    "confidence_score": 0.95
+  },
+  {
+    "id": "pt_mig_device_to_001",
+    "pattern_name": "device_management_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Replace direct .cuda() usage with device abstraction and .to(device) for CPU/GPU portability.",
+    "before_code": "model = Net().cuda()\nimages = images.cuda()\nlabels = labels.cuda()\nout = model(images)",
+    "after_code": "device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')\nmodel = Net().to(device)\nimages = images.to(device)\nlabels = labels.to(device)\nout = model(images)",
+    "constraints": [
+      "Preserve model forward behavior",
+      "Preserve GPU acceleration when available",
+      "Do not change model class"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "cuda",
+      "to_device",
+      "training_loop"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95
+  },
+  {
+    "id": "pt_mig_softmax_dim_001",
+    "pattern_name": "softmax_dim_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Add explicit dim argument to F.softmax for modern PyTorch behavior stability.",
+    "before_code": "logits = model(x)\nprobs = F.softmax(logits)\nreturn probs",
+    "after_code": "logits = model(x)\nprobs = F.softmax(logits, dim=1)\nreturn probs",
+    "constraints": [
+      "Preserve class dimension semantics",
+      "No change to logits computation",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "softmax",
+      "dim",
+      "nn.functional"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "model",
+      "risk": "low"
+    },
+    "confidence_score": 0.98
+  },
+  {
+    "id": "pt_mig_upsample_001",
+    "pattern_name": "upsample_to_interpolate",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Replace deprecated F.upsample with F.interpolate and explicit align_corners for bilinear mode.",
+    "before_code": "x = backbone(inputs)\nx = F.upsample(x, scale_factor=2, mode='bilinear')\nreturn x",
+    "after_code": "x = backbone(inputs)\nx = F.interpolate(x, scale_factor=2, mode='bilinear', align_corners=False)\nreturn x",
+    "constraints": [
+      "Preserve output spatial scale",
+      "Do not alter backbone or head layers",
+      "Minimal functional diff"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "upsample",
+      "interpolate",
+      "vision"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "model",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95
+  },
+  {
+    "id": "pt_mig_nonzero_001",
+    "pattern_name": "nonzero_as_tuple_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Make nonzero behavior explicit with as_tuple=False to avoid version-dependent defaults.",
+    "before_code": "mask = scores > thresh\nidx = mask.nonzero()\nselected = boxes[idx[:, 0]]",
+    "after_code": "mask = scores > thresh\nidx = mask.nonzero(as_tuple=False)\nselected = boxes[idx[:, 0]]",
+    "constraints": [
+      "Preserve index tensor layout",
+      "No selection logic changes",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "nonzero",
+      "indexing"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "postprocessing",
+      "risk": "low"
+    },
+    "confidence_score": 0.94
+  },
+  {
+    "id": "pt_mig_bool_mask_001",
+    "pattern_name": "byte_mask_to_bool_mask",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Replace ByteTensor masks with bool masks for modern indexing semantics.",
+    "before_code": "scores = torch.tensor([0.2, 0.8, 0.4])\nmask = torch.ByteTensor([1, 0, 1])\nselected = scores[mask]",
+    "after_code": "scores = torch.tensor([0.2, 0.8, 0.4])\nmask = torch.tensor([True, False, True])\nselected = scores[mask]",
+    "constraints": [
+      "Preserve selected indices",
+      "Keep tensor shapes",
+      "No other dtype changes"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "masking",
+      "bool_tensor"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "tensor_ops",
+      "risk": "low"
+    },
+    "confidence_score": 0.96
+  },
+  {
+    "id": "pt_mig_manual_update_001",
+    "pattern_name": "manual_param_update_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Migrate legacy param.data updates to torch.no_grad block updates using parameter tensors directly.",
+    "before_code": "loss.backward()\nfor p in model.parameters():\n    p.data -= lr * p.grad.data",
+    "after_code": "loss.backward()\nwith torch.no_grad():\n    for p in model.parameters():\n        p -= lr * p.grad",
+    "constraints": [
+      "Preserve optimization formula",
+      "No optimizer redesign",
+      "Keep gradient accumulation behavior"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "manual_sgd",
+      "no_grad",
+      "optimization"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.94
+  }
+]

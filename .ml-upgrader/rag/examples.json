@@ -1,0 +1,1347 @@
+[
+  {
+    "id": "tf2_mig_session_removal_001",
+    "pattern_name": "session_removal",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Replace TF1 Session.run inference with TF2 eager plus tf.function while preserving architecture and checkpoint behavior.",
+    "before_code": "class Detector(object):\n    def __init__(self, model_fn, ckpt_dir):\n        self.images = tf.placeholder(tf.float32, [None, 640, 640, 3], name='images')\n        self.logits = model_fn(self.images, is_training=False)\n        self.sess = tf.Session(config=tf.ConfigProto(allow_soft_placement=True))\n        saver = tf.train.Saver()\n        saver.restore(self.sess, tf.train.latest_checkpoint(ckpt_dir))\n\n    def predict(self, images_np):\n        return self.sess.run(self.logits, feed_dict={self.images: images_np})",
+    "after_code": "class Detector(tf.Module):\n    def __init__(self, model, ckpt_dir):\n        self.model = model\n        self.ckpt = tf.train.Checkpoint(model=self.model)\n        self.ckpt.restore(tf.train.latest_checkpoint(ckpt_dir)).expect_partial()\n\n    @tf.function\n    def _infer(self, images):\n        return self.model(images, training=False)\n\n    def predict(self, images_np):\n        images = tf.convert_to_tensor(images_np, dtype=tf.float32)\n        return self._infer(images).numpy()",
+    "constraints": [
+      "Preserve inference graph outputs",
+      "No architecture rewrite",
+      "Minimal diff around execution path"
+    ],
+    "semantic_tags": [
+      "session",
+      "inference",
+      "checkpoint",
+      "object_detection"
+    ],
+    "migration_scope": {
+      "level": "class",
+      "component": "inference",
+      "risk": "medium"
+    },
+    "confidence_score": 0.96,
+    "pattern": "session_removal",
+    "before": "class Detector(object):\n    def __init__(self, model_fn, ckpt_dir):\n        self.images = tf.placeholder(tf.float32, [None, 640, 640, 3], name='images')\n        self.logits = model_fn(self.images, is_training=False)\n        self.sess = tf.Session(config=tf.ConfigProto(allow_soft_placement=True))\n        saver = tf.train.Saver()\n        saver.restore(self.sess, tf.train.latest_checkpoint(ckpt_dir))\n\n    def predict(self, images_np):\n        return self.sess.run(self.logits, feed_dict={self.images: images_np})",
+    "after": "class Detector(tf.Module):\n    def __init__(self, model, ckpt_dir):\n        self.model = model\n        self.ckpt = tf.train.Checkpoint(model=self.model)\n        self.ckpt.restore(tf.train.latest_checkpoint(ckpt_dir)).expect_partial()\n\n    @tf.function\n    def _infer(self, images):\n        return self.model(images, training=False)\n\n    def predict(self, images_np):\n        images = tf.convert_to_tensor(images_np, dtype=tf.float32)\n        return self._infer(images).numpy()",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_placeholder_feed_dict_001",
+    "pattern_name": "placeholder_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate placeholder and feed_dict training input flow to tf.function arguments with GradientTape.",
+    "before_code": "images_ph = tf.placeholder(tf.float32, [None, 416, 416, 3], name='images')\nlabels_ph = tf.placeholder(tf.float32, [None, 13, 13, 3, 85], name='labels')\nloss = compute_loss(model(images_ph, training=True), labels_ph)\ntrain_op = tf.train.AdamOptimizer(1e-4).minimize(loss)\n\nfor step in range(max_steps):\n    images_np, labels_np = next(batch_gen)\n    sess.run(train_op, feed_dict={images_ph: images_np, labels_ph: labels_np})",
+    "after_code": "optimizer = tf.keras.optimizers.Adam(1e-4)\n\n@tf.function\ndef train_step(images, labels):\n    with tf.GradientTape() as tape:\n        preds = model(images, training=True)\n        loss = compute_loss(preds, labels)\n    grads = tape.gradient(loss, model.trainable_variables)\n    optimizer.apply_gradients(zip(grads, model.trainable_variables))\n    return loss\n\nfor step in range(max_steps):\n    images_np, labels_np = next(batch_gen)\n    loss = train_step(tf.convert_to_tensor(images_np), tf.convert_to_tensor(labels_np))",
+    "constraints": [
+      "Keep existing loss function and variable flow",
+      "No data format changes",
+      "Preserve batch semantics"
+    ],
+    "semantic_tags": [
+      "placeholder",
+      "feed_dict",
+      "custom_training_loop"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95,
+    "pattern": "placeholder_migration",
+    "before": "images_ph = tf.placeholder(tf.float32, [None, 416, 416, 3], name='images')\nlabels_ph = tf.placeholder(tf.float32, [None, 13, 13, 3, 85], name='labels')\nloss = compute_loss(model(images_ph, training=True), labels_ph)\ntrain_op = tf.train.AdamOptimizer(1e-4).minimize(loss)\n\nfor step in range(max_steps):\n    images_np, labels_np = next(batch_gen)\n    sess.run(train_op, feed_dict={images_ph: images_np, labels_ph: labels_np})",
+    "after": "optimizer = tf.keras.optimizers.Adam(1e-4)\n\n@tf.function\ndef train_step(images, labels):\n    with tf.GradientTape() as tape:\n        preds = model(images, training=True)\n        loss = compute_loss(preds, labels)\n    grads = tape.gradient(loss, model.trainable_variables)\n    optimizer.apply_gradients(zip(grads, model.trainable_variables))\n    return loss\n\nfor step in range(max_steps):\n    images_np, labels_np = next(batch_gen)\n    loss = train_step(tf.convert_to_tensor(images_np), tf.convert_to_tensor(labels_np))",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_variable_scope_share_001",
+    "pattern_name": "variable_scope_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Replace tf.variable_scope reuse weight sharing with a single reusable Keras layer instance.",
+    "before_code": "with tf.variable_scope('shared', reuse=None):\n    y1 = tf.layers.dense(x1, 256, use_bias=False, name='proj')\n\nwith tf.variable_scope('shared', reuse=True):\n    y2 = tf.layers.dense(x2, 256, use_bias=False, name='proj')",
+    "after_code": "proj = tf.keras.layers.Dense(256, use_bias=False, name='proj')\ny1 = proj(x1)\ny2 = proj(x2)",
+    "constraints": [
+      "Must share the same weight tensor",
+      "Do not alter layer dimensions",
+      "Preserve naming intent where possible"
+    ],
+    "semantic_tags": [
+      "variable_scope",
+      "reuse",
+      "weight_sharing"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "model",
+      "risk": "medium"
+    },
+    "confidence_score": 0.94,
+    "pattern": "variable_scope_migration",
+    "before": "with tf.variable_scope('shared', reuse=None):\n    y1 = tf.layers.dense(x1, 256, use_bias=False, name='proj')\n\nwith tf.variable_scope('shared', reuse=True):\n    y2 = tf.layers.dense(x2, 256, use_bias=False, name='proj')",
+    "after": "proj = tf.keras.layers.Dense(256, use_bias=False, name='proj')\ny1 = proj(x1)\ny2 = proj(x2)",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_optimizer_minimize_001",
+    "pattern_name": "optimizer_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Convert tf.train.MomentumOptimizer.minimize to tf.keras.optimizers.SGD with explicit gradient application.",
+    "before_code": "optimizer = tf.train.MomentumOptimizer(learning_rate=lr, momentum=0.9, use_nesterov=True)\ntrain_op = optimizer.minimize(total_loss, var_list=train_vars, global_step=global_step)",
+    "after_code": "optimizer = tf.keras.optimizers.SGD(learning_rate=lr, momentum=0.9, nesterov=True)\nwith tf.GradientTape() as tape:\n    total_loss = compute_total_loss()\ngrads = tape.gradient(total_loss, train_vars)\noptimizer.apply_gradients(zip(grads, train_vars))\nglobal_step.assign_add(1)",
+    "constraints": [
+      "Keep momentum and nesterov settings",
+      "Keep train_vars filtering",
+      "Preserve global_step increments"
+    ],
+    "semantic_tags": [
+      "optimizer",
+      "momentum",
+      "global_step"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95,
+    "pattern": "optimizer_migration",
+    "before": "optimizer = tf.train.MomentumOptimizer(learning_rate=lr, momentum=0.9, use_nesterov=True)\ntrain_op = optimizer.minimize(total_loss, var_list=train_vars, global_step=global_step)",
+    "after": "optimizer = tf.keras.optimizers.SGD(learning_rate=lr, momentum=0.9, nesterov=True)\nwith tf.GradientTape() as tape:\n    total_loss = compute_total_loss()\ngrads = tape.gradient(total_loss, train_vars)\noptimizer.apply_gradients(zip(grads, train_vars))\nglobal_step.assign_add(1)",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_manual_grad_clip_001",
+    "pattern_name": "manual_gradient_application_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate tf.gradients + clip_by_global_norm + apply_gradients to GradientTape without changing clipping behavior.",
+    "before_code": "tvars = tf.trainable_variables()\ngrads = tf.gradients(total_loss, tvars)\ngrads, _ = tf.clip_by_global_norm(grads, 5.0)\ntrain_op = optimizer.apply_gradients(zip(grads, tvars), global_step=global_step)",
+    "after_code": "tvars = model.trainable_variables\nwith tf.GradientTape() as tape:\n    total_loss = compute_total_loss()\ngrads = tape.gradient(total_loss, tvars)\ngrads, _ = tf.clip_by_global_norm(grads, 5.0)\noptimizer.apply_gradients(zip(grads, tvars))\nglobal_step.assign_add(1)",
+    "constraints": [
+      "Preserve clipping threshold",
+      "Preserve variable ordering",
+      "Keep manual optimizer flow"
+    ],
+    "semantic_tags": [
+      "tf.gradients",
+      "gradient_clipping",
+      "apply_gradients"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95,
+    "pattern": "manual_gradient_application_migration",
+    "before": "tvars = tf.trainable_variables()\ngrads = tf.gradients(total_loss, tvars)\ngrads, _ = tf.clip_by_global_norm(grads, 5.0)\ntrain_op = optimizer.apply_gradients(zip(grads, tvars), global_step=global_step)",
+    "after": "tvars = model.trainable_variables\nwith tf.GradientTape() as tape:\n    total_loss = compute_total_loss()\ngrads = tape.gradient(total_loss, tvars)\ngrads, _ = tf.clip_by_global_norm(grads, 5.0)\noptimizer.apply_gradients(zip(grads, tvars))\nglobal_step.assign_add(1)",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_update_ops_bn_001",
+    "pattern_name": "control_dependencies_removal",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Remove UPDATE_OPS control dependency pattern and use Keras BatchNormalization training flag in train step.",
+    "before_code": "x = tf.layers.batch_normalization(x, momentum=0.99, training=is_training, name='bn1')\nlogits = head(x)\nloss = compute_loss(logits, labels)\nupdate_ops = tf.get_collection(tf.GraphKeys.UPDATE_OPS)\nwith tf.control_dependencies(update_ops):\n    train_op = optimizer.minimize(loss)",
+    "after_code": "bn1 = tf.keras.layers.BatchNormalization(momentum=0.99, name='bn1')\nwith tf.GradientTape() as tape:\n    x = bn1(x, training=True)\n    logits = head(x)\n    loss = compute_loss(logits, labels)\ngrads = tape.gradient(loss, model.trainable_variables)\noptimizer.apply_gradients(zip(grads, model.trainable_variables))",
+    "constraints": [
+      "Preserve BN momentum",
+      "Ensure training=True for BN in train step",
+      "Do not alter head and loss definitions"
+    ],
+    "semantic_tags": [
+      "update_ops",
+      "control_dependencies",
+      "batch_norm"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "high"
+    },
+    "confidence_score": 0.92,
+    "pattern": "control_dependencies_removal",
+    "before": "x = tf.layers.batch_normalization(x, momentum=0.99, training=is_training, name='bn1')\nlogits = head(x)\nloss = compute_loss(logits, labels)\nupdate_ops = tf.get_collection(tf.GraphKeys.UPDATE_OPS)\nwith tf.control_dependencies(update_ops):\n    train_op = optimizer.minimize(loss)",
+    "after": "bn1 = tf.keras.layers.BatchNormalization(momentum=0.99, name='bn1')\nwith tf.GradientTape() as tape:\n    x = bn1(x, training=True)\n    logits = head(x)\n    loss = compute_loss(logits, labels)\ngrads = tape.gradient(loss, model.trainable_variables)\noptimizer.apply_gradients(zip(grads, model.trainable_variables))",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_graph_collection_regloss_001",
+    "pattern_name": "graph_collections_removal",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Replace GraphKeys regularization collection with model.losses aggregation in TF2.",
+    "before_code": "det_loss = localization_loss + objectness_loss + class_loss\nreg_losses = tf.get_collection(tf.GraphKeys.REGULARIZATION_LOSSES)\nif reg_losses:\n    total_loss = det_loss + tf.add_n(reg_losses)\nelse:\n    total_loss = det_loss",
+    "after_code": "det_loss = localization_loss + objectness_loss + class_loss\nif model.losses:\n    total_loss = det_loss + tf.add_n(model.losses)\nelse:\n    total_loss = det_loss",
+    "constraints": [
+      "Preserve loss composition weights",
+      "Only migrate regularization source",
+      "No change to detection loss terms"
+    ],
+    "semantic_tags": [
+      "graph_keys",
+      "regularization_losses",
+      "loss_aggregation"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "low"
+    },
+    "confidence_score": 0.94,
+    "pattern": "graph_collections_removal",
+    "before": "det_loss = localization_loss + objectness_loss + class_loss\nreg_losses = tf.get_collection(tf.GraphKeys.REGULARIZATION_LOSSES)\nif reg_losses:\n    total_loss = det_loss + tf.add_n(reg_losses)\nelse:\n    total_loss = det_loss",
+    "after": "det_loss = localization_loss + objectness_loss + class_loss\nif model.losses:\n    total_loss = det_loss + tf.add_n(model.losses)\nelse:\n    total_loss = det_loss",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_slim_conv_block_001",
+    "pattern_name": "slim_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate tf.contrib.slim conv2d with normalizer_fn to Keras Conv2D + BatchNormalization + activation.",
+    "before_code": "net = slim.conv2d(\n    inputs,\n    num_outputs=256,\n    kernel_size=[3, 3],\n    stride=1,\n    scope='head_conv',\n    activation_fn=tf.nn.leaky_relu,\n    normalizer_fn=slim.batch_norm)",
+    "after_code": "head_conv = tf.keras.layers.Conv2D(256, 3, strides=1, padding='same', use_bias=False, name='head_conv')\nhead_bn = tf.keras.layers.BatchNormalization(name='head_conv_bn')\nx = head_conv(inputs)\nx = head_bn(x, training=training)\nnet = tf.nn.leaky_relu(x, alpha=0.1)",
+    "constraints": [
+      "Preserve output channels and stride",
+      "Preserve activation type",
+      "Keep explicit training flag flow"
+    ],
+    "semantic_tags": [
+      "slim",
+      "conv2d",
+      "batch_norm",
+      "vision"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "model",
+      "risk": "medium"
+    },
+    "confidence_score": 0.91,
+    "pattern": "slim_migration",
+    "before": "net = slim.conv2d(\n    inputs,\n    num_outputs=256,\n    kernel_size=[3, 3],\n    stride=1,\n    scope='head_conv',\n    activation_fn=tf.nn.leaky_relu,\n    normalizer_fn=slim.batch_norm)",
+    "after": "head_conv = tf.keras.layers.Conv2D(256, 3, strides=1, padding='same', use_bias=False, name='head_conv')\nhead_bn = tf.keras.layers.BatchNormalization(name='head_conv_bn')\nx = head_conv(inputs)\nx = head_bn(x, training=training)\nnet = tf.nn.leaky_relu(x, alpha=0.1)",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_tfrecord_iterator_001",
+    "pattern_name": "dataset_pipeline_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate TFRecord iterator API and deprecated parse ops to TF2 tf.io parse and eager dataset iteration.",
+    "before_code": "filenames = ['train.tfrecord']\ndataset = tf.data.TFRecordDataset(filenames)\n\ndef parse_fn(example_proto):\n    features = {'x': tf.FixedLenFeature([1], tf.float32)}\n    parsed = tf.parse_single_example(example_proto, features)\n    return parsed['x']\n\ndataset = dataset.map(parse_fn)\niterator = dataset.make_one_shot_iterator()\nnext_elem = iterator.get_next()\n\nwith tf.Session() as sess:\n    try:\n        while True:\n            print(sess.run(next_elem))\n    except tf.errors.OutOfRangeError:\n        pass",
+    "after_code": "filenames = ['train.tfrecord']\ndataset = tf.data.TFRecordDataset(filenames)\nfeature_description = {'x': tf.io.FixedLenFeature([1], tf.float32)}\n\ndef parse_fn(example_proto):\n    parsed = tf.io.parse_single_example(example_proto, feature_description)\n    return parsed['x']\n\ndataset = dataset.map(parse_fn, num_parallel_calls=tf.data.AUTOTUNE)\ndataset = dataset.prefetch(tf.data.AUTOTUNE)\n\nfor elem in dataset:\n    print(elem.numpy())",
+    "constraints": [
+      "Keep feature schema unchanged",
+      "Preserve dataset order unless shuffled elsewhere",
+      "No ingestion redesign"
+    ],
+    "semantic_tags": [
+      "tf.data",
+      "tfrecord",
+      "parse_single_example",
+      "iterator"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "input_pipeline",
+      "risk": "low"
+    },
+    "confidence_score": 0.96,
+    "pattern": "dataset_pipeline_migration",
+    "before": "filenames = ['train.tfrecord']\ndataset = tf.data.TFRecordDataset(filenames)\n\ndef parse_fn(example_proto):\n    features = {'x': tf.FixedLenFeature([1], tf.float32)}\n    parsed = tf.parse_single_example(example_proto, features)\n    return parsed['x']\n\ndataset = dataset.map(parse_fn)\niterator = dataset.make_one_shot_iterator()\nnext_elem = iterator.get_next()\n\nwith tf.Session() as sess:\n    try:\n        while True:\n            print(sess.run(next_elem))\n    except tf.errors.OutOfRangeError:\n        pass",
+    "after": "filenames = ['train.tfrecord']\ndataset = tf.data.TFRecordDataset(filenames)\nfeature_description = {'x': tf.io.FixedLenFeature([1], tf.float32)}\n\ndef parse_fn(example_proto):\n    parsed = tf.io.parse_single_example(example_proto, feature_description)\n    return parsed['x']\n\ndataset = dataset.map(parse_fn, num_parallel_calls=tf.data.AUTOTUNE)\ndataset = dataset.prefetch(tf.data.AUTOTUNE)\n\nfor elem in dataset:\n    print(elem.numpy())",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_checkpoint_saver_001",
+    "pattern_name": "checkpoint_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Replace tf.train.Saver save/restore with tf.train.Checkpoint and CheckpointManager in custom loops.",
+    "before_code": "saver = tf.train.Saver(var_list=tf.global_variables(), max_to_keep=5)\nif ckpt_path:\n    saver.restore(sess, ckpt_path)\n\nif step % save_every == 0:\n    saver.save(sess, os.path.join(model_dir, 'model.ckpt'), global_step=step)",
+    "after_code": "ckpt = tf.train.Checkpoint(model=model, optimizer=optimizer, global_step=global_step)\nmanager = tf.train.CheckpointManager(ckpt, model_dir, max_to_keep=5)\nif manager.latest_checkpoint:\n    ckpt.restore(manager.latest_checkpoint).expect_partial()\n\nif int(global_step.numpy()) % save_every == 0:\n    manager.save(checkpoint_number=int(global_step.numpy()))",
+    "constraints": [
+      "Preserve save frequency",
+      "Preserve max_to_keep policy",
+      "Keep resume-from-latest behavior"
+    ],
+    "semantic_tags": [
+      "checkpoint",
+      "saver",
+      "training_resume"
+    ],
+    "migration_scope": {
+      "level": "module",
+      "component": "checkpointing",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95,
+    "pattern": "checkpoint_migration",
+    "before": "saver = tf.train.Saver(var_list=tf.global_variables(), max_to_keep=5)\nif ckpt_path:\n    saver.restore(sess, ckpt_path)\n\nif step % save_every == 0:\n    saver.save(sess, os.path.join(model_dir, 'model.ckpt'), global_step=step)",
+    "after": "ckpt = tf.train.Checkpoint(model=model, optimizer=optimizer, global_step=global_step)\nmanager = tf.train.CheckpointManager(ckpt, model_dir, max_to_keep=5)\nif manager.latest_checkpoint:\n    ckpt.restore(manager.latest_checkpoint).expect_partial()\n\nif int(global_step.numpy()) % save_every == 0:\n    manager.save(checkpoint_number=int(global_step.numpy()))",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_multigpu_tower_001",
+    "pattern_name": "multi_gpu_tower_pattern_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate manual tower gradient averaging to MirroredStrategy while keeping per-replica loss structure.",
+    "before_code": "tower_grads = []\nfor i in range(num_gpus):\n    with tf.device('/gpu:%d' % i):\n        with tf.name_scope('tower_%d' % i):\n            logits = model(images_splits[i], training=True)\n            loss = loss_fn(labels_splits[i], logits)\n            grads = optimizer.compute_gradients(loss)\n            tower_grads.append(grads)\n\navg_grads = average_gradients(tower_grads)\ntrain_op = optimizer.apply_gradients(avg_grads, global_step=global_step)",
+    "after_code": "strategy = tf.distribute.MirroredStrategy()\nwith strategy.scope():\n    optimizer = tf.keras.optimizers.Adam(lr)\n\n@tf.function\ndef distributed_train_step(dist_inputs):\n    def step_fn(inputs):\n        images, labels = inputs\n        with tf.GradientTape() as tape:\n            logits = model(images, training=True)\n            loss = loss_fn(labels, logits) / strategy.num_replicas_in_sync\n        grads = tape.gradient(loss, model.trainable_variables)\n        optimizer.apply_gradients(zip(grads, model.trainable_variables))\n        return loss\n\n    per_replica_loss = strategy.run(step_fn, args=(dist_inputs,))\n    return strategy.reduce(tf.distribute.ReduceOp.SUM, per_replica_loss, axis=None)",
+    "constraints": [
+      "Keep same loss function",
+      "Normalize by replica count to match global scale",
+      "No architecture change"
+    ],
+    "semantic_tags": [
+      "multi_gpu",
+      "tower",
+      "mirrored_strategy",
+      "distributed_training"
+    ],
+    "migration_scope": {
+      "level": "module",
+      "component": "trainer",
+      "risk": "high"
+    },
+    "confidence_score": 0.93,
+    "pattern": "multi_gpu_tower_pattern_migration",
+    "before": "tower_grads = []\nfor i in range(num_gpus):\n    with tf.device('/gpu:%d' % i):\n        with tf.name_scope('tower_%d' % i):\n            logits = model(images_splits[i], training=True)\n            loss = loss_fn(labels_splits[i], logits)\n            grads = optimizer.compute_gradients(loss)\n            tower_grads.append(grads)\n\navg_grads = average_gradients(tower_grads)\ntrain_op = optimizer.apply_gradients(avg_grads, global_step=global_step)",
+    "after": "strategy = tf.distribute.MirroredStrategy()\nwith strategy.scope():\n    optimizer = tf.keras.optimizers.Adam(lr)\n\n@tf.function\ndef distributed_train_step(dist_inputs):\n    def step_fn(inputs):\n        images, labels = inputs\n        with tf.GradientTape() as tape:\n            logits = model(images, training=True)\n            loss = loss_fn(labels, logits) / strategy.num_replicas_in_sync\n        grads = tape.gradient(loss, model.trainable_variables)\n        optimizer.apply_gradients(zip(grads, model.trainable_variables))\n        return loss\n\n    per_replica_loss = strategy.run(step_fn, args=(dist_inputs,))\n    return strategy.reduce(tf.distribute.ReduceOp.SUM, per_replica_loss, axis=None)",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_summary_writer_001",
+    "pattern_name": "summary_logging_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate merged TF1 summary ops and FileWriter calls to eager tf.summary writer usage.",
+    "before_code": "loss_summary = tf.summary.scalar('loss/total', total_loss)\nlr_summary = tf.summary.scalar('train/lr', lr)\nsummary_op = tf.summary.merge([loss_summary, lr_summary])\nwriter = tf.summary.FileWriter(logdir, sess.graph)\n\nsummary_str = sess.run(summary_op, feed_dict=feed)\nwriter.add_summary(summary_str, global_step=step)\nwriter.flush()",
+    "after_code": "writer = tf.summary.create_file_writer(logdir)\n\nwith writer.as_default():\n    tf.summary.scalar('loss/total', total_loss, step=global_step)\n    tf.summary.scalar('train/lr', lr, step=global_step)\nwriter.flush()",
+    "constraints": [
+      "Preserve tag names",
+      "Preserve step alignment",
+      "No logging backend redesign"
+    ],
+    "semantic_tags": [
+      "summary",
+      "tensorboard",
+      "filewriter"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "logging",
+      "risk": "low"
+    },
+    "confidence_score": 0.97,
+    "pattern": "summary_logging_migration",
+    "before": "loss_summary = tf.summary.scalar('loss/total', total_loss)\nlr_summary = tf.summary.scalar('train/lr', lr)\nsummary_op = tf.summary.merge([loss_summary, lr_summary])\nwriter = tf.summary.FileWriter(logdir, sess.graph)\n\nsummary_str = sess.run(summary_op, feed_dict=feed)\nwriter.add_summary(summary_str, global_step=step)\nwriter.flush()",
+    "after": "writer = tf.summary.create_file_writer(logdir)\n\nwith writer.as_default():\n    tf.summary.scalar('loss/total', total_loss, step=global_step)\n    tf.summary.scalar('train/lr', lr, step=global_step)\nwriter.flush()",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tf2_mig_custom_layer_001",
+    "pattern_name": "custom_layer_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate tf.layers.Layer + add_variable custom layer implementation to tf.keras.layers.Layer + add_weight.",
+    "before_code": "class MyLayer(tf.layers.Layer):\n    def __init__(self, units=32):\n        super(MyLayer, self).__init__()\n        self.units = units\n\n    def build(self, input_shape):\n        self.w = self.add_variable(name='w', shape=[int(input_shape[-1]), self.units])\n        self.b = self.add_variable(name='b', shape=[self.units], initializer=tf.zeros_initializer())\n\n    def call(self, inputs):\n        return tf.matmul(inputs, self.w) + self.b",
+    "after_code": "class MyLayer(tf.keras.layers.Layer):\n    def __init__(self, units=32):\n        super().__init__()\n        self.units = units\n\n    def build(self, input_shape):\n        self.w = self.add_weight(shape=(input_shape[-1], self.units), initializer='random_normal', trainable=True, name='w')\n        self.b = self.add_weight(shape=(self.units,), initializer='zeros', trainable=True, name='b')\n\n    def call(self, inputs):\n        return tf.matmul(inputs, self.w) + self.b",
+    "constraints": [
+      "Preserve call math",
+      "Keep parameter names where possible",
+      "No functional redesign"
+    ],
+    "semantic_tags": [
+      "custom_layer",
+      "add_variable",
+      "add_weight",
+      "subclassing"
+    ],
+    "migration_scope": {
+      "level": "class",
+      "component": "model",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95,
+    "pattern": "custom_layer_migration",
+    "before": "class MyLayer(tf.layers.Layer):\n    def __init__(self, units=32):\n        super(MyLayer, self).__init__()\n        self.units = units\n\n    def build(self, input_shape):\n        self.w = self.add_variable(name='w', shape=[int(input_shape[-1]), self.units])\n        self.b = self.add_variable(name='b', shape=[self.units], initializer=tf.zeros_initializer())\n\n    def call(self, inputs):\n        return tf.matmul(inputs, self.w) + self.b",
+    "after": "class MyLayer(tf.keras.layers.Layer):\n    def __init__(self, units=32):\n        super().__init__()\n        self.units = units\n\n    def build(self, input_shape):\n        self.w = self.add_weight(shape=(input_shape[-1], self.units), initializer='random_normal', trainable=True, name='w')\n        self.b = self.add_weight(shape=(self.units,), initializer='zeros', trainable=True, name='b')\n\n    def call(self, inputs):\n        return tf.matmul(inputs, self.w) + self.b",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "pt_mig_variable_removal_001",
+    "pattern_name": "autograd_variable_removal",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Remove torch.autograd.Variable wrappers and use plain tensors with requires_grad where needed.",
+    "before_code": "from torch.autograd import Variable\nx = Variable(torch.randn(8, 16), requires_grad=True)\nw = Variable(torch.randn(16, 4), requires_grad=True)\nout = torch.mm(x, w)",
+    "after_code": "x = torch.randn(8, 16, requires_grad=True)\nw = torch.randn(16, 4, requires_grad=True)\nout = torch.mm(x, w)",
+    "constraints": [
+      "Preserve gradient flow",
+      "No architecture change",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "autograd",
+      "variable"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "model",
+      "risk": "low"
+    },
+    "confidence_score": 0.97,
+    "pattern": "autograd_variable_removal",
+    "before": "from torch.autograd import Variable\nx = Variable(torch.randn(8, 16), requires_grad=True)\nw = Variable(torch.randn(16, 4), requires_grad=True)\nout = torch.mm(x, w)",
+    "after": "x = torch.randn(8, 16, requires_grad=True)\nw = torch.randn(16, 4, requires_grad=True)\nout = torch.mm(x, w)",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "pt_mig_data_detach_001",
+    "pattern_name": "tensor_data_access_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Replace unsafe .data tensor access with .detach() or .item() according to scalar/non-scalar use.",
+    "before_code": "loss = criterion(pred, target)\nloss.backward()\nprint(loss.data[0])\nprint(pred.data.cpu().numpy())",
+    "after_code": "loss = criterion(pred, target)\nloss.backward()\nprint(loss.item())\nprint(pred.detach().cpu().numpy())",
+    "constraints": [
+      "Preserve logging semantics",
+      "Do not alter backward pass",
+      "Keep tensor device path unchanged"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "tensor.data",
+      "detach",
+      "item"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "low"
+    },
+    "confidence_score": 0.96,
+    "pattern": "tensor_data_access_migration",
+    "before": "loss = criterion(pred, target)\nloss.backward()\nprint(loss.data[0])\nprint(pred.data.cpu().numpy())",
+    "after": "loss = criterion(pred, target)\nloss.backward()\nprint(loss.item())\nprint(pred.detach().cpu().numpy())",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "pt_mig_volatile_001",
+    "pattern_name": "volatile_to_no_grad",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Migrate deprecated volatile=True inference to torch.no_grad context.",
+    "before_code": "from torch.autograd import Variable\nmodel.eval()\nx = Variable(torch.randn(1, 3, 224, 224), volatile=True)\nout = model(x)\nprint(out.data)",
+    "after_code": "model.eval()\nwith torch.no_grad():\n    x = torch.randn(1, 3, 224, 224)\n    out = model(x)\nprint(out.detach())",
+    "constraints": [
+      "Keep eval mode and inference semantics",
+      "No training graph construction in inference path",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "volatile",
+      "no_grad",
+      "inference"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "inference",
+      "risk": "low"
+    },
+    "confidence_score": 0.97,
+    "pattern": "volatile_to_no_grad",
+    "before": "from torch.autograd import Variable\nmodel.eval()\nx = Variable(torch.randn(1, 3, 224, 224), volatile=True)\nout = model(x)\nprint(out.data)",
+    "after": "model.eval()\nwith torch.no_grad():\n    x = torch.randn(1, 3, 224, 224)\n    out = model(x)\nprint(out.detach())",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "pt_mig_cuda_constructor_001",
+    "pattern_name": "legacy_cuda_tensor_constructor_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Replace torch.cuda.FloatTensor constructors with explicit factory ops using device and dtype.",
+    "before_code": "def allocate(batch, dim):\n    x = torch.cuda.FloatTensor(batch, dim)\n    x.zero_()\n    return x",
+    "after_code": "def allocate(batch, dim):\n    x = torch.zeros((batch, dim), device='cuda', dtype=torch.float32)\n    return x",
+    "constraints": [
+      "Preserve tensor shape",
+      "Preserve CUDA placement",
+      "No behavior change beyond constructor API"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "cuda",
+      "tensor_factory",
+      "dtype"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "tensor_allocation",
+      "risk": "low"
+    },
+    "confidence_score": 0.95,
+    "pattern": "legacy_cuda_tensor_constructor_migration",
+    "before": "def allocate(batch, dim):\n    x = torch.cuda.FloatTensor(batch, dim)\n    x.zero_()\n    return x",
+    "after": "def allocate(batch, dim):\n    x = torch.zeros((batch, dim), device='cuda', dtype=torch.float32)\n    return x",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "pt_mig_device_to_001",
+    "pattern_name": "device_management_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Replace direct .cuda() usage with device abstraction and .to(device) for CPU/GPU portability.",
+    "before_code": "model = Net().cuda()\nimages = images.cuda()\nlabels = labels.cuda()\nout = model(images)",
+    "after_code": "device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')\nmodel = Net().to(device)\nimages = images.to(device)\nlabels = labels.to(device)\nout = model(images)",
+    "constraints": [
+      "Preserve model forward behavior",
+      "Preserve GPU acceleration when available",
+      "Do not change model class"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "cuda",
+      "to_device",
+      "training_loop"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95,
+    "pattern": "device_management_migration",
+    "before": "model = Net().cuda()\nimages = images.cuda()\nlabels = labels.cuda()\nout = model(images)",
+    "after": "device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')\nmodel = Net().to(device)\nimages = images.to(device)\nlabels = labels.to(device)\nout = model(images)",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "pt_mig_softmax_dim_001",
+    "pattern_name": "softmax_dim_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Add explicit dim argument to F.softmax for modern PyTorch behavior stability.",
+    "before_code": "logits = model(x)\nprobs = F.softmax(logits)\nreturn probs",
+    "after_code": "logits = model(x)\nprobs = F.softmax(logits, dim=1)\nreturn probs",
+    "constraints": [
+      "Preserve class dimension semantics",
+      "No change to logits computation",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "softmax",
+      "dim",
+      "nn.functional"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "model",
+      "risk": "low"
+    },
+    "confidence_score": 0.98,
+    "pattern": "softmax_dim_migration",
+    "before": "logits = model(x)\nprobs = F.softmax(logits)\nreturn probs",
+    "after": "logits = model(x)\nprobs = F.softmax(logits, dim=1)\nreturn probs",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "pt_mig_upsample_001",
+    "pattern_name": "upsample_to_interpolate",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Replace deprecated F.upsample with F.interpolate and explicit align_corners for bilinear mode.",
+    "before_code": "x = backbone(inputs)\nx = F.upsample(x, scale_factor=2, mode='bilinear')\nreturn x",
+    "after_code": "x = backbone(inputs)\nx = F.interpolate(x, scale_factor=2, mode='bilinear', align_corners=False)\nreturn x",
+    "constraints": [
+      "Preserve output spatial scale",
+      "Do not alter backbone or head layers",
+      "Minimal functional diff"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "upsample",
+      "interpolate",
+      "vision"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "model",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95,
+    "pattern": "upsample_to_interpolate",
+    "before": "x = backbone(inputs)\nx = F.upsample(x, scale_factor=2, mode='bilinear')\nreturn x",
+    "after": "x = backbone(inputs)\nx = F.interpolate(x, scale_factor=2, mode='bilinear', align_corners=False)\nreturn x",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "pt_mig_nonzero_001",
+    "pattern_name": "nonzero_as_tuple_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Make nonzero behavior explicit with as_tuple=False to avoid version-dependent defaults.",
+    "before_code": "mask = scores > thresh\nidx = mask.nonzero()\nselected = boxes[idx[:, 0]]",
+    "after_code": "mask = scores > thresh\nidx = mask.nonzero(as_tuple=False)\nselected = boxes[idx[:, 0]]",
+    "constraints": [
+      "Preserve index tensor layout",
+      "No selection logic changes",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "nonzero",
+      "indexing"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "postprocessing",
+      "risk": "low"
+    },
+    "confidence_score": 0.94,
+    "pattern": "nonzero_as_tuple_migration",
+    "before": "mask = scores > thresh\nidx = mask.nonzero()\nselected = boxes[idx[:, 0]]",
+    "after": "mask = scores > thresh\nidx = mask.nonzero(as_tuple=False)\nselected = boxes[idx[:, 0]]",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "pt_mig_bool_mask_001",
+    "pattern_name": "byte_mask_to_bool_mask",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Replace ByteTensor masks with bool masks for modern indexing semantics.",
+    "before_code": "scores = torch.tensor([0.2, 0.8, 0.4])\nmask = torch.ByteTensor([1, 0, 1])\nselected = scores[mask]",
+    "after_code": "scores = torch.tensor([0.2, 0.8, 0.4])\nmask = torch.tensor([True, False, True])\nselected = scores[mask]",
+    "constraints": [
+      "Preserve selected indices",
+      "Keep tensor shapes",
+      "No other dtype changes"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "masking",
+      "bool_tensor"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "tensor_ops",
+      "risk": "low"
+    },
+    "confidence_score": 0.96,
+    "pattern": "byte_mask_to_bool_mask",
+    "before": "scores = torch.tensor([0.2, 0.8, 0.4])\nmask = torch.ByteTensor([1, 0, 1])\nselected = scores[mask]",
+    "after": "scores = torch.tensor([0.2, 0.8, 0.4])\nmask = torch.tensor([True, False, True])\nselected = scores[mask]",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "pt_mig_manual_update_001",
+    "pattern_name": "manual_param_update_migration",
+    "framework": {
+      "source": "pytorch0.x-1.x",
+      "target": "pytorch2.x",
+      "min_target_version": "2.0"
+    },
+    "description": "Migrate legacy param.data updates to torch.no_grad block updates using parameter tensors directly.",
+    "before_code": "loss.backward()\nfor p in model.parameters():\n    p.data -= lr * p.grad.data",
+    "after_code": "loss.backward()\nwith torch.no_grad():\n    for p in model.parameters():\n        p -= lr * p.grad",
+    "constraints": [
+      "Preserve optimization formula",
+      "No optimizer redesign",
+      "Keep gradient accumulation behavior"
+    ],
+    "semantic_tags": [
+      "pytorch",
+      "manual_sgd",
+      "no_grad",
+      "optimization"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.94,
+    "pattern": "manual_param_update_migration",
+    "before": "loss.backward()\nfor p in model.parameters():\n    p.data -= lr * p.grad.data",
+    "after": "loss.backward()\nwith torch.no_grad():\n    for p in model.parameters():\n        p -= lr * p.grad",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "cv_mig_imread_flag_001",
+    "pattern_name": "imread_flag_migration",
+    "framework": {
+      "source": "opencv2.x-3.x",
+      "target": "opencv4.x",
+      "min_target_version": "4.5"
+    },
+    "description": "Replace removed cv2.CV_LOAD_IMAGE_* constants with cv2.IMREAD_* flags.",
+    "before_code": "img = cv2.imread(path, cv2.CV_LOAD_IMAGE_COLOR)\nif img is None:\n    raise ValueError('read failed')",
+    "after_code": "img = cv2.imread(path, cv2.IMREAD_COLOR)\nif img is None:\n    raise ValueError('read failed')",
+    "constraints": [
+      "Preserve read mode",
+      "Keep error handling logic",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "opencv",
+      "imread",
+      "flags"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "io",
+      "risk": "low"
+    },
+    "confidence_score": 0.97,
+    "pattern": "imread_flag_migration",
+    "before": "img = cv2.imread(path, cv2.CV_LOAD_IMAGE_COLOR)\nif img is None:\n    raise ValueError('read failed')",
+    "after": "img = cv2.imread(path, cv2.IMREAD_COLOR)\nif img is None:\n    raise ValueError('read failed')",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "cv_mig_find_contours_001",
+    "pattern_name": "find_contours_unpacking_migration",
+    "framework": {
+      "source": "opencv2.x-3.x",
+      "target": "opencv4.x",
+      "min_target_version": "4.5"
+    },
+    "description": "Update cv2.findContours return unpacking from OpenCV 3 style to OpenCV 4 style.",
+    "before_code": "_, contours, hierarchy = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)\nfor cnt in contours:\n    area = cv2.contourArea(cnt)",
+    "after_code": "contours, hierarchy = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)\nfor cnt in contours:\n    area = cv2.contourArea(cnt)",
+    "constraints": [
+      "Preserve retrieval mode and approximation mode",
+      "Keep loop logic unchanged",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "opencv",
+      "findContours",
+      "contours"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "segmentation_postprocess",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95,
+    "pattern": "find_contours_unpacking_migration",
+    "before": "_, contours, hierarchy = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)\nfor cnt in contours:\n    area = cv2.contourArea(cnt)",
+    "after": "contours, hierarchy = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)\nfor cnt in contours:\n    area = cv2.contourArea(cnt)",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "cv_mig_boxpoints_001",
+    "pattern_name": "boxpoints_api_migration",
+    "framework": {
+      "source": "opencv2.x-3.x",
+      "target": "opencv4.x",
+      "min_target_version": "4.5"
+    },
+    "description": "Replace cv2.cv.BoxPoints usage with cv2.boxPoints in OpenCV 4.",
+    "before_code": "rect = cv2.minAreaRect(cnt)\nbox = cv2.cv.BoxPoints(rect)\nbox = np.int0(box)",
+    "after_code": "rect = cv2.minAreaRect(cnt)\nbox = cv2.boxPoints(rect)\nbox = np.int0(box)",
+    "constraints": [
+      "Preserve rectangle conversion semantics",
+      "No contour logic changes",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "opencv",
+      "boxPoints",
+      "geometry"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "geometry",
+      "risk": "low"
+    },
+    "confidence_score": 0.95,
+    "pattern": "boxpoints_api_migration",
+    "before": "rect = cv2.minAreaRect(cnt)\nbox = cv2.cv.BoxPoints(rect)\nbox = np.int0(box)",
+    "after": "rect = cv2.minAreaRect(cnt)\nbox = cv2.boxPoints(rect)\nbox = np.int0(box)",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "cv_mig_waitkey_mask_001",
+    "pattern_name": "waitkey_compat_migration",
+    "framework": {
+      "source": "opencv2.x-3.x",
+      "target": "opencv4.x",
+      "min_target_version": "4.5"
+    },
+    "description": "Use byte-masked waitKey comparison for cross-platform OpenCV key handling.",
+    "before_code": "key = cv2.waitKey(1)\nif key == ord('q'):\n    break",
+    "after_code": "key = cv2.waitKey(1) & 0xFF\nif key == ord('q'):\n    break",
+    "constraints": [
+      "Preserve key behavior",
+      "No loop redesign",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "opencv",
+      "waitKey",
+      "ui_loop"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "video_loop",
+      "risk": "low"
+    },
+    "confidence_score": 0.92,
+    "pattern": "waitkey_compat_migration",
+    "before": "key = cv2.waitKey(1)\nif key == ord('q'):\n    break",
+    "after": "key = cv2.waitKey(1) & 0xFF\nif key == ord('q'):\n    break",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "cv_mig_resize_interpolation_001",
+    "pattern_name": "resize_interpolation_explicit",
+    "framework": {
+      "source": "opencv2.x-3.x",
+      "target": "opencv4.x",
+      "min_target_version": "4.5"
+    },
+    "description": "Make interpolation explicit in resize calls to avoid backend/version default drift.",
+    "before_code": "resized = cv2.resize(image, (640, 640))\nblob = resized.astype(np.float32) / 255.0",
+    "after_code": "resized = cv2.resize(image, (640, 640), interpolation=cv2.INTER_LINEAR)\nblob = resized.astype(np.float32) / 255.0",
+    "constraints": [
+      "Preserve output size and dtype flow",
+      "No preprocessing redesign",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "opencv",
+      "resize",
+      "interpolation",
+      "preprocessing"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "preprocessing",
+      "risk": "low"
+    },
+    "confidence_score": 0.9,
+    "pattern": "resize_interpolation_explicit",
+    "before": "resized = cv2.resize(image, (640, 640))\nblob = resized.astype(np.float32) / 255.0",
+    "after": "resized = cv2.resize(image, (640, 640), interpolation=cv2.INTER_LINEAR)\nblob = resized.astype(np.float32) / 255.0",
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tensorflow_learned_tensorflow_129c0acf0005",
+    "pattern_name": "learned_tensorflow",
+    "pattern": "learned_tensorflow",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Learned from torch_model.py",
+    "before_code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nfrom torch.autograd import Variable\n\n\nclass LegacyNet(nn.Module):\n    def __init__(self, input_size: int = 4, hidden_size: int = 16):\n        super().__init__()\n        self.fc1 = nn.Linear(input_size, hidden_size)\n        self.fc2 = nn.Linear(hidden_size, 1)\n\n    def forward(self, inputs):\n        hidden = F.relu(self.fc1(inputs))\n        return self.fc2(hidden)\n\n\ndef run_training_epoch():\n    model = LegacyNet()\n    optimizer = torch.optim.Adam(model.parameters(), lr=0.01)\n    criterion = nn.MSELoss()\n\n    fake_features = Variable(torch.randn(32, 4))\n    fake_labels = Variable(torch.randn(32, 1))\n\n    optimizer.zero_grad()\n    outputs = model(fake_features)\n    loss = criterion(outputs, fake_labels)\n    loss.backward()\n    optimizer.step()\n\n    print(f\"Legacy PyTorch training loss: {loss.item():.4f}\")\n",
+    "after_code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\n\nclass LegacyNet(nn.Module):\n    def __init__(self, input_size: int = 4, hidden_size: int = 16):\n        super().__init__()\n        self.fc1 = nn.Linear(input_size, hidden_size)\n        self.fc2 = nn.Linear(hidden_size, 1)\n\n    def forward(self, inputs):\n        hidden = F.relu(self.fc1(inputs))\n        return self.fc2(hidden)\n\n\ndef run_training_epoch():\n    model = LegacyNet()\n    optimizer = torch.optim.Adam(model.parameters(), lr=0.01)\n    criterion = nn.MSELoss()\n\n    fake_features = torch.randn(32, 4, requires_grad=True)\n    fake_labels = torch.randn(32, 1)\n\n    optimizer.zero_grad()\n    outputs = model(fake_features)\n    loss = criterion(outputs, fake_labels)\n    loss.backward()\n    optimizer.step()\n\n    print(f\"Legacy PyTorch training loss: {loss.item():.4f}\")",
+    "before": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nfrom torch.autograd import Variable\n\n\nclass LegacyNet(nn.Module):\n    def __init__(self, input_size: int = 4, hidden_size: int = 16):\n        super().__init__()\n        self.fc1 = nn.Linear(input_size, hidden_size)\n        self.fc2 = nn.Linear(hidden_size, 1)\n\n    def forward(self, inputs):\n        hidden = F.relu(self.fc1(inputs))\n        return self.fc2(hidden)\n\n\ndef run_training_epoch():\n    model = LegacyNet()\n    optimizer = torch.optim.Adam(model.parameters(), lr=0.01)\n    criterion = nn.MSELoss()\n\n    fake_features = Variable(torch.randn(32, 4))\n    fake_labels = Variable(torch.randn(32, 1))\n\n    optimizer.zero_grad()\n    outputs = model(fake_features)\n    loss = criterion(outputs, fake_labels)\n    loss.backward()\n    optimizer.step()\n\n    print(f\"Legacy PyTorch training loss: {loss.item():.4f}\")\n",
+    "after": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\n\nclass LegacyNet(nn.Module):\n    def __init__(self, input_size: int = 4, hidden_size: int = 16):\n        super().__init__()\n        self.fc1 = nn.Linear(input_size, hidden_size)\n        self.fc2 = nn.Linear(hidden_size, 1)\n\n    def forward(self, inputs):\n        hidden = F.relu(self.fc1(inputs))\n        return self.fc2(hidden)\n\n\ndef run_training_epoch():\n    model = LegacyNet()\n    optimizer = torch.optim.Adam(model.parameters(), lr=0.01)\n    criterion = nn.MSELoss()\n\n    fake_features = torch.randn(32, 4, requires_grad=True)\n    fake_labels = torch.randn(32, 1)\n\n    optimizer.zero_grad()\n    outputs = model(fake_features)\n    loss = criterion(outputs, fake_labels)\n    loss.backward()\n    optimizer.step()\n\n    print(f\"Legacy PyTorch training loss: {loss.item():.4f}\")",
+    "constraints": [
+      "Preserve behavior",
+      "Minimal diff",
+      "No architectural redesign"
+    ],
+    "semantic_tags": [
+      "tensorflow",
+      "learned_tensorflow",
+      "learned"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.88,
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tensorflow_learned_tensorflow_b14ddbc23bd0",
+    "pattern_name": "learned_tensorflow",
+    "pattern": "learned_tensorflow",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Learned from main.py",
+    "before_code": "import json\nimport os\nimport subprocess\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\n\nfrom utils.data_utils import load_processed_data\n\n\ndef summarize_dataset(data_path: Path) -> None:\n    features, labels = load_processed_data(data_path)\n    print(f\"Loaded features shape: {features.shape}\")\n    print(f\"Loaded labels shape: {labels.shape}\")\n\n    feature_means = np.mean(features, axis=0).tolist()\n    label_distribution = {\n        \"min\": float(np.min(labels)),\n        \"max\": float(np.max(labels)),\n        \"mean\": float(np.mean(labels)),\n    }\n\n    summary_path = data_path.with_suffix(\".summary.json\")\n    summary = {\n        \"feature_means\": feature_means,\n        \"label_stats\": label_distribution,\n        \"observations\": int(features.shape[0]),\n    }\n    summary_path.write_text(json.dumps(summary, indent=2), encoding=\"utf-8\")\n    print(f\"Wrote summary to {summary_path}\")\n\n\ndef _run_setup_pipeline(project_root: Path) -> None:\n    commands = [\n        [sys.executable, \"scripts/download_data.py\"],\n        [sys.executable, \"scripts/preprocess_data.py\"],\n    ]\n    for command in commands:\n        print(f\"Running setup command: {' '.join(command)}\")\n        result = subprocess.run(command, cwd=project_root)\n        if result.returncode != 0:\n            raise RuntimeError(f\"Setup command failed: {' '.join(command)}\")\n    print(\"Setup pipeline completed successfully.\")\n\n\ndef main() -> None:\n    project_root = Path(__file__).parent\n    processed_path = project_root / \"data\" / \"processed\" / \"dataset.npy\"\n\n    if not processed_path.exists():\n        print(\"Processed dataset missing, running setup pipeline...\")\n        _run_setup_pipeline(project_root)\n        if not processed_path.exists():\n            raise FileNotFoundError(\n                f\"Processed dataset still missing at {processed_path} after setup pipeline.\"\n            )\n\n    summarize_dataset(processed_path)\n\n    if os.getenv(\"ENABLE_LEGACY_TRAINING\"):\n        # Optional execution path that references legacy ML code.\n        from legacy import tf_model, torch_model  # noqa: WPS433\n\n        tf_graph, tf_nodes = tf_model.build_graph()\n        print(f\"TensorFlow graph contains nodes: {list(tf_nodes)}\")\n\n        torch_model.run_training_epoch()\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    "after_code": "import json\nimport os\nimport subprocess\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\n\nfrom utils.data_utils import load_processed_data\n\n\ndef summarize_dataset(data_path: Path) -> None:\n    features, labels = load_processed_data(data_path)\n    print(f\"Loaded features shape: {features.shape}\")\n    print(f\"Loaded labels shape: {labels.shape}\")\n\n    feature_means = np.mean(features, axis=0).tolist()\n    label_distribution = {\n        \"min\": float(np.min(labels)),\n        \"max\": float(np.max(labels)),\n        \"mean\": float(np.mean(labels)),\n    }\n\n    summary_path = data_path.with_suffix(\".summary.json\")\n    summary = {\n        \"feature_means\": feature_means,\n        \"label_stats\": label_distribution,\n        \"observations\": int(features.shape[0]),\n    }\n    summary_path.write_text(json.dumps(summary, indent=2), encoding=\"utf-8\")\n    print(f\"Wrote summary to {summary_path}\")\n\n\ndef _run_setup_pipeline(project_root: Path) -> None:\n    commands = [\n        [sys.executable, \"scripts/download_data.py\"],\n        [sys.executable, \"scripts/preprocess_data.py\"],\n    ]\n    for command in commands:\n        print(f\"Running setup command: {' '.join(command)}\")\n        result = subprocess.run(command, cwd=project_root)\n        if result.returncode != 0:\n            raise RuntimeError(f\"Setup command failed: {' '.join(command)}\")\n    print(\"Setup pipeline completed successfully.\")\n\n\ndef main() -> None:\n    project_root = Path(__file__).parent\n    processed_path = project_root / \"data\" / \"processed\" / \"dataset.npy\"\n\n    if not processed_path.exists():\n        print(\"Processed dataset missing, running setup pipeline...\")\n        _run_setup_pipeline(project_root)\n        if not processed_path.exists():\n            raise FileNotFoundError(\n                f\"Processed dataset still missing at {processed_path} after setup pipeline.\"\n            )\n\n    summarize_dataset(processed_path)\n\n    if os.getenv(\"ENABLE_LEGACY_TRAINING\"):\n        from legacy import tf_model, torch_model  # noqa: WPS433\n\n        tf_graph, tf_nodes = tf_model.build_graph()\n        print(f\"TensorFlow graph contains nodes: {list(tf_nodes)}\")\n\n        torch_model.run_training_epoch()\n\n\nif __name__ == \"__main__\":\n    main()",
+    "before": "import json\nimport os\nimport subprocess\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\n\nfrom utils.data_utils import load_processed_data\n\n\ndef summarize_dataset(data_path: Path) -> None:\n    features, labels = load_processed_data(data_path)\n    print(f\"Loaded features shape: {features.shape}\")\n    print(f\"Loaded labels shape: {labels.shape}\")\n\n    feature_means = np.mean(features, axis=0).tolist()\n    label_distribution = {\n        \"min\": float(np.min(labels)),\n        \"max\": float(np.max(labels)),\n        \"mean\": float(np.mean(labels)),\n    }\n\n    summary_path = data_path.with_suffix(\".summary.json\")\n    summary = {\n        \"feature_means\": feature_means,\n        \"label_stats\": label_distribution,\n        \"observations\": int(features.shape[0]),\n    }\n    summary_path.write_text(json.dumps(summary, indent=2), encoding=\"utf-8\")\n    print(f\"Wrote summary to {summary_path}\")\n\n\ndef _run_setup_pipeline(project_root: Path) -> None:\n    commands = [\n        [sys.executable, \"scripts/download_data.py\"],\n        [sys.executable, \"scripts/preprocess_data.py\"],\n    ]\n    for command in commands:\n        print(f\"Running setup command: {' '.join(command)}\")\n        result = subprocess.run(command, cwd=project_root)\n        if result.returncode != 0:\n            raise RuntimeError(f\"Setup command failed: {' '.join(command)}\")\n    print(\"Setup pipeline completed successfully.\")\n\n\ndef main() -> None:\n    project_root = Path(__file__).parent\n    processed_path = project_root / \"data\" / \"processed\" / \"dataset.npy\"\n\n    if not processed_path.exists():\n        print(\"Processed dataset missing, running setup pipeline...\")\n        _run_setup_pipeline(project_root)\n        if not processed_path.exists():\n            raise FileNotFoundError(\n                f\"Processed dataset still missing at {processed_path} after setup pipeline.\"\n            )\n\n    summarize_dataset(processed_path)\n\n    if os.getenv(\"ENABLE_LEGACY_TRAINING\"):\n        # Optional execution path that references legacy ML code.\n        from legacy import tf_model, torch_model  # noqa: WPS433\n\n        tf_graph, tf_nodes = tf_model.build_graph()\n        print(f\"TensorFlow graph contains nodes: {list(tf_nodes)}\")\n\n        torch_model.run_training_epoch()\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    "after": "import json\nimport os\nimport subprocess\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\n\nfrom utils.data_utils import load_processed_data\n\n\ndef summarize_dataset(data_path: Path) -> None:\n    features, labels = load_processed_data(data_path)\n    print(f\"Loaded features shape: {features.shape}\")\n    print(f\"Loaded labels shape: {labels.shape}\")\n\n    feature_means = np.mean(features, axis=0).tolist()\n    label_distribution = {\n        \"min\": float(np.min(labels)),\n        \"max\": float(np.max(labels)),\n        \"mean\": float(np.mean(labels)),\n    }\n\n    summary_path = data_path.with_suffix(\".summary.json\")\n    summary = {\n        \"feature_means\": feature_means,\n        \"label_stats\": label_distribution,\n        \"observations\": int(features.shape[0]),\n    }\n    summary_path.write_text(json.dumps(summary, indent=2), encoding=\"utf-8\")\n    print(f\"Wrote summary to {summary_path}\")\n\n\ndef _run_setup_pipeline(project_root: Path) -> None:\n    commands = [\n        [sys.executable, \"scripts/download_data.py\"],\n        [sys.executable, \"scripts/preprocess_data.py\"],\n    ]\n    for command in commands:\n        print(f\"Running setup command: {' '.join(command)}\")\n        result = subprocess.run(command, cwd=project_root)\n        if result.returncode != 0:\n            raise RuntimeError(f\"Setup command failed: {' '.join(command)}\")\n    print(\"Setup pipeline completed successfully.\")\n\n\ndef main() -> None:\n    project_root = Path(__file__).parent\n    processed_path = project_root / \"data\" / \"processed\" / \"dataset.npy\"\n\n    if not processed_path.exists():\n        print(\"Processed dataset missing, running setup pipeline...\")\n        _run_setup_pipeline(project_root)\n        if not processed_path.exists():\n            raise FileNotFoundError(\n                f\"Processed dataset still missing at {processed_path} after setup pipeline.\"\n            )\n\n    summarize_dataset(processed_path)\n\n    if os.getenv(\"ENABLE_LEGACY_TRAINING\"):\n        from legacy import tf_model, torch_model  # noqa: WPS433\n\n        tf_graph, tf_nodes = tf_model.build_graph()\n        print(f\"TensorFlow graph contains nodes: {list(tf_nodes)}\")\n\n        torch_model.run_training_epoch()\n\n\nif __name__ == \"__main__\":\n    main()",
+    "constraints": [
+      "Preserve behavior",
+      "Minimal diff",
+      "No architectural redesign"
+    ],
+    "semantic_tags": [
+      "tensorflow",
+      "learned_tensorflow",
+      "learned"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.88,
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tensorflow_learned_tensorflow_2f2f8bbfd694",
+    "pattern_name": "learned_tensorflow",
+    "pattern": "learned_tensorflow",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Learned from download_data.py",
+    "before_code": "import random\nimport sys\nfrom pathlib import Path\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nif str(PROJECT_ROOT) not in sys.path:\n    sys.path.insert(0, str(PROJECT_ROOT))\n\nfrom utils.data_utils import write_csv  # noqa: E402\nRAW_DATA_PATH = PROJECT_ROOT / \"data\" / \"raw\" / \"dataset.csv\"\n\n\ndef generate_rows(num_rows: int = 64, seed: int = 13):\n    random.seed(seed)\n    yield [\"f1\", \"f2\", \"f3\", \"f4\", \"label\"]\n    for _ in range(num_rows):\n        features = [round(random.random(), 6) for _ in range(4)]\n        label = round(sum(features) / len(features), 6)\n        yield [*features, label]\n\n\ndef main():\n    rows = list(generate_rows())\n    write_csv(RAW_DATA_PATH, rows)\n    print(f\"Wrote synthetic dataset to {RAW_DATA_PATH}\")\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    "after_code": "import random\nimport sys\nfrom pathlib import Path\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nif str(PROJECT_ROOT) not in sys.path:\n    sys.path.insert(0, str(PROJECT_ROOT))\n\nfrom utils.data_utils import write_csv  # noqa: E402\nRAW_DATA_PATH = PROJECT_ROOT / \"data\" / \"raw\" / \"dataset.csv\"\n\n\ndef generate_rows(num_rows: int = 64, seed: int = 13):\n    random.seed(seed)\n    yield [\"f1\", \"f2\", \"f3\", \"f4\", \"label\"]\n    for _ in range(num_rows):\n        features = [round(random.random(), 6) for _ in range(4)]\n        label = round(sum(features) / len(features), 6)\n        yield [*features, label]\n\n\ndef main():\n    rows = list(generate_rows())\n    write_csv(RAW_DATA_PATH, rows)\n    print(f\"Wrote synthetic dataset to {RAW_DATA_PATH}\")\n\n\nif __name__ == \"__main__\":\n    main()",
+    "before": "import random\nimport sys\nfrom pathlib import Path\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nif str(PROJECT_ROOT) not in sys.path:\n    sys.path.insert(0, str(PROJECT_ROOT))\n\nfrom utils.data_utils import write_csv  # noqa: E402\nRAW_DATA_PATH = PROJECT_ROOT / \"data\" / \"raw\" / \"dataset.csv\"\n\n\ndef generate_rows(num_rows: int = 64, seed: int = 13):\n    random.seed(seed)\n    yield [\"f1\", \"f2\", \"f3\", \"f4\", \"label\"]\n    for _ in range(num_rows):\n        features = [round(random.random(), 6) for _ in range(4)]\n        label = round(sum(features) / len(features), 6)\n        yield [*features, label]\n\n\ndef main():\n    rows = list(generate_rows())\n    write_csv(RAW_DATA_PATH, rows)\n    print(f\"Wrote synthetic dataset to {RAW_DATA_PATH}\")\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    "after": "import random\nimport sys\nfrom pathlib import Path\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nif str(PROJECT_ROOT) not in sys.path:\n    sys.path.insert(0, str(PROJECT_ROOT))\n\nfrom utils.data_utils import write_csv  # noqa: E402\nRAW_DATA_PATH = PROJECT_ROOT / \"data\" / \"raw\" / \"dataset.csv\"\n\n\ndef generate_rows(num_rows: int = 64, seed: int = 13):\n    random.seed(seed)\n    yield [\"f1\", \"f2\", \"f3\", \"f4\", \"label\"]\n    for _ in range(num_rows):\n        features = [round(random.random(), 6) for _ in range(4)]\n        label = round(sum(features) / len(features), 6)\n        yield [*features, label]\n\n\ndef main():\n    rows = list(generate_rows())\n    write_csv(RAW_DATA_PATH, rows)\n    print(f\"Wrote synthetic dataset to {RAW_DATA_PATH}\")\n\n\nif __name__ == \"__main__\":\n    main()",
+    "constraints": [
+      "Preserve behavior",
+      "Minimal diff",
+      "No architectural redesign"
+    ],
+    "semantic_tags": [
+      "tensorflow",
+      "learned_tensorflow",
+      "learned"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.88,
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tensorflow_learned_tensorflow_9cfec076e37c",
+    "pattern_name": "learned_tensorflow",
+    "pattern": "learned_tensorflow",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Learned from preprocess_data.py",
+    "before_code": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nif str(PROJECT_ROOT) not in sys.path:\n    sys.path.insert(0, str(PROJECT_ROOT))\nRAW_DATA_PATH = PROJECT_ROOT / \"data\" / \"raw\" / \"dataset.csv\"\nPROCESSED_DATA_PATH = PROJECT_ROOT / \"data\" / \"processed\" / \"dataset.npy\"\nMETADATA_PATH = PROCESSED_DATA_PATH.with_suffix(\".meta.json\")\n\n\ndef main():\n    if not RAW_DATA_PATH.exists():\n        raise FileNotFoundError(f\"Expected raw data at {RAW_DATA_PATH}\")\n\n    raw = np.genfromtxt(RAW_DATA_PATH, delimiter=\",\", skip_header=1)\n    features = raw[:, :4]\n    labels = raw[:, 4:]\n\n    PROCESSED_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)\n    np.save(\n        PROCESSED_DATA_PATH,\n        {\"features\": features, \"labels\": labels},\n        allow_pickle=True,\n    )\n\n    metadata = {\n        \"rows\": int(raw.shape[0]),\n        \"feature_columns\": 4,\n        \"label_columns\": 1,\n    }\n    METADATA_PATH.write_text(json.dumps(metadata, indent=2), encoding=\"utf-8\")\n\n    print(f\"Saved processed dataset to {PROCESSED_DATA_PATH}\")\n    print(f\"Wrote metadata to {METADATA_PATH}\")\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    "after_code": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nif str(PROJECT_ROOT) not in sys.path:\n    sys.path.insert(0, str(PROJECT_ROOT))\nRAW_DATA_PATH = PROJECT_ROOT / \"data\" / \"raw\" / \"dataset.csv\"\nPROCESSED_DATA_PATH = PROJECT_ROOT / \"data\" / \"processed\" / \"dataset.npy\"\nMETADATA_PATH = PROCESSED_DATA_PATH.with_suffix(\".meta.json\")\n\n\ndef main():\n    if not RAW_DATA_PATH.exists():\n        raise FileNotFoundError(f\"Expected raw data at {RAW_DATA_PATH}\")\n\n    raw = np.genfromtxt(RAW_DATA_PATH, delimiter=\",\", skip_header=1)\n    features = raw[:, :4]\n    labels = raw[:, 4:]\n\n    PROCESSED_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)\n    np.savez_compressed(\n        PROCESSED_DATA_PATH,\n        features=features,\n        labels=labels,\n    )\n\n    metadata = {\n        \"rows\": int(raw.shape[0]),\n        \"feature_columns\": 4,\n        \"label_columns\": 1,\n    }\n    METADATA_PATH.write_text(json.dumps(metadata, indent=2), encoding=\"utf-8\")\n\n    print(f\"Saved processed dataset to {PROCESSED_DATA_PATH}\")\n    print(f\"Wrote metadata to {METADATA_PATH}\")\n\n\nif __name__ == \"__main__\":\n    main()",
+    "before": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nif str(PROJECT_ROOT) not in sys.path:\n    sys.path.insert(0, str(PROJECT_ROOT))\nRAW_DATA_PATH = PROJECT_ROOT / \"data\" / \"raw\" / \"dataset.csv\"\nPROCESSED_DATA_PATH = PROJECT_ROOT / \"data\" / \"processed\" / \"dataset.npy\"\nMETADATA_PATH = PROCESSED_DATA_PATH.with_suffix(\".meta.json\")\n\n\ndef main():\n    if not RAW_DATA_PATH.exists():\n        raise FileNotFoundError(f\"Expected raw data at {RAW_DATA_PATH}\")\n\n    raw = np.genfromtxt(RAW_DATA_PATH, delimiter=\",\", skip_header=1)\n    features = raw[:, :4]\n    labels = raw[:, 4:]\n\n    PROCESSED_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)\n    np.save(\n        PROCESSED_DATA_PATH,\n        {\"features\": features, \"labels\": labels},\n        allow_pickle=True,\n    )\n\n    metadata = {\n        \"rows\": int(raw.shape[0]),\n        \"feature_columns\": 4,\n        \"label_columns\": 1,\n    }\n    METADATA_PATH.write_text(json.dumps(metadata, indent=2), encoding=\"utf-8\")\n\n    print(f\"Saved processed dataset to {PROCESSED_DATA_PATH}\")\n    print(f\"Wrote metadata to {METADATA_PATH}\")\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    "after": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nif str(PROJECT_ROOT) not in sys.path:\n    sys.path.insert(0, str(PROJECT_ROOT))\nRAW_DATA_PATH = PROJECT_ROOT / \"data\" / \"raw\" / \"dataset.csv\"\nPROCESSED_DATA_PATH = PROJECT_ROOT / \"data\" / \"processed\" / \"dataset.npy\"\nMETADATA_PATH = PROCESSED_DATA_PATH.with_suffix(\".meta.json\")\n\n\ndef main():\n    if not RAW_DATA_PATH.exists():\n        raise FileNotFoundError(f\"Expected raw data at {RAW_DATA_PATH}\")\n\n    raw = np.genfromtxt(RAW_DATA_PATH, delimiter=\",\", skip_header=1)\n    features = raw[:, :4]\n    labels = raw[:, 4:]\n\n    PROCESSED_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)\n    np.savez_compressed(\n        PROCESSED_DATA_PATH,\n        features=features,\n        labels=labels,\n    )\n\n    metadata = {\n        \"rows\": int(raw.shape[0]),\n        \"feature_columns\": 4,\n        \"label_columns\": 1,\n    }\n    METADATA_PATH.write_text(json.dumps(metadata, indent=2), encoding=\"utf-8\")\n\n    print(f\"Saved processed dataset to {PROCESSED_DATA_PATH}\")\n    print(f\"Wrote metadata to {METADATA_PATH}\")\n\n\nif __name__ == \"__main__\":\n    main()",
+    "constraints": [
+      "Preserve behavior",
+      "Minimal diff",
+      "No architectural redesign"
+    ],
+    "semantic_tags": [
+      "tensorflow",
+      "learned_tensorflow",
+      "learned"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.88,
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tensorflow_learned_tensorflow_bbdfafeb2921",
+    "pattern_name": "learned_tensorflow",
+    "pattern": "learned_tensorflow",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Learned from verify_runtime_outputs.py",
+    "before_code": "import os\nimport shutil\nimport sys\nfrom pathlib import Path\n\nREPO_ROOT = Path(__file__).resolve().parents[3]\nif str(REPO_ROOT / \"src\") not in sys.path:\n    sys.path.insert(0, str(REPO_ROOT / \"src\"))\n\nfrom src.runtime_validation import perform_project_runtime_validation\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nOUTPUT_ROOT = PROJECT_ROOT / \".ml-upgrader\" / \"runtime_outputs\"\nBASELINE_DIR = OUTPUT_ROOT / \"sample_baseline\"\nCHECK_DIR = OUTPUT_ROOT / \"sample_check\"\n\n\ndef _cleanup_previous_runs() -> None:\n    for path in [BASELINE_DIR, CHECK_DIR]:\n        if path.exists():\n            shutil.rmtree(path)\n\n\ndef _run_baseline() -> None:\n    print(f\"Running baseline runtime validation for {PROJECT_ROOT}...\")\n    ok, error = perform_project_runtime_validation(\n        str(PROJECT_ROOT),\n        output_capture_dir=str(BASELINE_DIR),\n    )\n    if not ok:\n        raise SystemExit(f\"Baseline runtime validation failed: {error}\")\n    if not BASELINE_DIR.is_dir():\n        print(\"\u2139\ufe0f No runtime command configured; nothing to compare.\")\n        raise SystemExit(0)\n    print(f\"Captured baseline outputs in {BASELINE_DIR}\")\n\n\ndef _run_comparison() -> None:\n    print(\"Re-running runtime validation and comparing against the baseline...\")\n    ok, error = perform_project_runtime_validation(\n        str(PROJECT_ROOT),\n        output_capture_dir=str(CHECK_DIR),\n        compare_with_dir=str(BASELINE_DIR),\n    )\n    if not ok:\n        raise SystemExit(f\"Runtime outputs diverged from baseline: {error}\")\n    print(f\"Outputs match! Comparison results saved in {CHECK_DIR}\")\n\n\ndef main() -> None:\n    if not os.environ.get(\"PYTHONPATH\"):\n        os.environ[\"PYTHONPATH\"] = str(PROJECT_ROOT)\n    else:\n        os.environ[\"PYTHONPATH\"] = f\"{PROJECT_ROOT}{os.pathsep}{os.environ['PYTHONPATH']}\"\n\n    _cleanup_previous_runs()\n    _run_baseline()\n    _run_comparison()\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    "after_code": "import os\nimport shutil\nimport sys\nfrom pathlib import Path\n\nREPO_ROOT = Path(__file__).resolve().parents[3]\nif str(REPO_ROOT / \"src\") not in sys.path:\n    sys.path.insert(0, str(REPO_ROOT / \"src\"))\n\nfrom src.runtime_validation import perform_project_runtime_validation\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nOUTPUT_ROOT = PROJECT_ROOT / \".ml-upgrader\" / \"runtime_outputs\"\nBASELINE_DIR = OUTPUT_ROOT / \"sample_baseline\"\nCHECK_DIR = OUTPUT_ROOT / \"sample_check\"\n\n\ndef _cleanup_previous_runs() -> None:\n    for path in [BASELINE_DIR, CHECK_DIR]:\n        if path.exists():\n            shutil.rmtree(path)\n\n\ndef _run_baseline() -> None:\n    print(f\"Running baseline runtime validation for {PROJECT_ROOT}...\")\n    ok, error = perform_project_runtime_validation(\n        str(PROJECT_ROOT),\n        output_capture_dir=str(BASELINE_DIR),\n    )\n    if not ok:\n        raise SystemExit(f\"Baseline runtime validation failed: {error}\")\n    if not BASELINE_DIR.is_dir():\n        print(\"\u2139\ufe0f No runtime command configured; nothing to compare.\")\n        raise SystemExit(0)\n    print(f\"Captured baseline outputs in {BASELINE_DIR}\")\n\n\ndef _run_comparison() -> None:\n    print(\"Re-running runtime validation and comparing against the baseline...\")\n    ok, error = perform_project_runtime_validation(\n        str(PROJECT_ROOT),\n        output_capture_dir=str(CHECK_DIR),\n        compare_with_dir=str(BASELINE_DIR),\n    )\n    if not ok:\n        raise SystemExit(f\"Runtime outputs diverged from baseline: {error}\")\n    print(f\"Outputs match! Comparison results saved in {CHECK_DIR}\")\n\n\ndef main() -> None:\n    if not os.environ.get(\"PYTHONPATH\"):\n        os.environ[\"PYTHONPATH\"] = str(PROJECT_ROOT)\n    else:\n        os.environ[\"PYTHONPATH\"] = f\"{PROJECT_ROOT}{os.pathsep}{os.environ['PYTHONPATH']}\"\n\n    _cleanup_previous_runs()\n    _run_baseline()\n    _run_comparison()\n\n\nif __name__ == \"__main__\":\n    main()",
+    "before": "import os\nimport shutil\nimport sys\nfrom pathlib import Path\n\nREPO_ROOT = Path(__file__).resolve().parents[3]\nif str(REPO_ROOT / \"src\") not in sys.path:\n    sys.path.insert(0, str(REPO_ROOT / \"src\"))\n\nfrom src.runtime_validation import perform_project_runtime_validation\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nOUTPUT_ROOT = PROJECT_ROOT / \".ml-upgrader\" / \"runtime_outputs\"\nBASELINE_DIR = OUTPUT_ROOT / \"sample_baseline\"\nCHECK_DIR = OUTPUT_ROOT / \"sample_check\"\n\n\ndef _cleanup_previous_runs() -> None:\n    for path in [BASELINE_DIR, CHECK_DIR]:\n        if path.exists():\n            shutil.rmtree(path)\n\n\ndef _run_baseline() -> None:\n    print(f\"Running baseline runtime validation for {PROJECT_ROOT}...\")\n    ok, error = perform_project_runtime_validation(\n        str(PROJECT_ROOT),\n        output_capture_dir=str(BASELINE_DIR),\n    )\n    if not ok:\n        raise SystemExit(f\"Baseline runtime validation failed: {error}\")\n    if not BASELINE_DIR.is_dir():\n        print(\"\u2139\ufe0f No runtime command configured; nothing to compare.\")\n        raise SystemExit(0)\n    print(f\"Captured baseline outputs in {BASELINE_DIR}\")\n\n\ndef _run_comparison() -> None:\n    print(\"Re-running runtime validation and comparing against the baseline...\")\n    ok, error = perform_project_runtime_validation(\n        str(PROJECT_ROOT),\n        output_capture_dir=str(CHECK_DIR),\n        compare_with_dir=str(BASELINE_DIR),\n    )\n    if not ok:\n        raise SystemExit(f\"Runtime outputs diverged from baseline: {error}\")\n    print(f\"Outputs match! Comparison results saved in {CHECK_DIR}\")\n\n\ndef main() -> None:\n    if not os.environ.get(\"PYTHONPATH\"):\n        os.environ[\"PYTHONPATH\"] = str(PROJECT_ROOT)\n    else:\n        os.environ[\"PYTHONPATH\"] = f\"{PROJECT_ROOT}{os.pathsep}{os.environ['PYTHONPATH']}\"\n\n    _cleanup_previous_runs()\n    _run_baseline()\n    _run_comparison()\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    "after": "import os\nimport shutil\nimport sys\nfrom pathlib import Path\n\nREPO_ROOT = Path(__file__).resolve().parents[3]\nif str(REPO_ROOT / \"src\") not in sys.path:\n    sys.path.insert(0, str(REPO_ROOT / \"src\"))\n\nfrom src.runtime_validation import perform_project_runtime_validation\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nOUTPUT_ROOT = PROJECT_ROOT / \".ml-upgrader\" / \"runtime_outputs\"\nBASELINE_DIR = OUTPUT_ROOT / \"sample_baseline\"\nCHECK_DIR = OUTPUT_ROOT / \"sample_check\"\n\n\ndef _cleanup_previous_runs() -> None:\n    for path in [BASELINE_DIR, CHECK_DIR]:\n        if path.exists():\n            shutil.rmtree(path)\n\n\ndef _run_baseline() -> None:\n    print(f\"Running baseline runtime validation for {PROJECT_ROOT}...\")\n    ok, error = perform_project_runtime_validation(\n        str(PROJECT_ROOT),\n        output_capture_dir=str(BASELINE_DIR),\n    )\n    if not ok:\n        raise SystemExit(f\"Baseline runtime validation failed: {error}\")\n    if not BASELINE_DIR.is_dir():\n        print(\"\u2139\ufe0f No runtime command configured; nothing to compare.\")\n        raise SystemExit(0)\n    print(f\"Captured baseline outputs in {BASELINE_DIR}\")\n\n\ndef _run_comparison() -> None:\n    print(\"Re-running runtime validation and comparing against the baseline...\")\n    ok, error = perform_project_runtime_validation(\n        str(PROJECT_ROOT),\n        output_capture_dir=str(CHECK_DIR),\n        compare_with_dir=str(BASELINE_DIR),\n    )\n    if not ok:\n        raise SystemExit(f\"Runtime outputs diverged from baseline: {error}\")\n    print(f\"Outputs match! Comparison results saved in {CHECK_DIR}\")\n\n\ndef main() -> None:\n    if not os.environ.get(\"PYTHONPATH\"):\n        os.environ[\"PYTHONPATH\"] = str(PROJECT_ROOT)\n    else:\n        os.environ[\"PYTHONPATH\"] = f\"{PROJECT_ROOT}{os.pathsep}{os.environ['PYTHONPATH']}\"\n\n    _cleanup_previous_runs()\n    _run_baseline()\n    _run_comparison()\n\n\nif __name__ == \"__main__\":\n    main()",
+    "constraints": [
+      "Preserve behavior",
+      "Minimal diff",
+      "No architectural redesign"
+    ],
+    "semantic_tags": [
+      "tensorflow",
+      "learned_tensorflow",
+      "learned"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.88,
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tensorflow_learned_tensorflow_0f383d597708",
+    "pattern_name": "learned_tensorflow",
+    "pattern": "learned_tensorflow",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Learned from __init__.py",
+    "before_code": "import numpy as np\n\n__all__ = [\"data_utils\", \"to_scalar\"]\n\n\ndef to_scalar(value):\n    array = np.asarray(value)\n    return np.asscalar(array)\n",
+    "after_code": "import numpy as np\n\n__all__ = [\"data_utils\", \"to_scalar\"]\n\n\ndef to_scalar(value):\n    array = np.asarray(value)\n    return array.item()",
+    "before": "import numpy as np\n\n__all__ = [\"data_utils\", \"to_scalar\"]\n\n\ndef to_scalar(value):\n    array = np.asarray(value)\n    return np.asscalar(array)\n",
+    "after": "import numpy as np\n\n__all__ = [\"data_utils\", \"to_scalar\"]\n\n\ndef to_scalar(value):\n    array = np.asarray(value)\n    return array.item()",
+    "constraints": [
+      "Preserve behavior",
+      "Minimal diff",
+      "No architectural redesign"
+    ],
+    "semantic_tags": [
+      "tensorflow",
+      "learned_tensorflow",
+      "learned"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.88,
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tensorflow_learned_tensorflow_a9ae3dd257b5",
+    "pattern_name": "learned_tensorflow",
+    "pattern": "learned_tensorflow",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Learned from data_utils.py",
+    "before_code": "import csv\nfrom pathlib import Path\nfrom typing import Tuple\n\nimport numpy as np\n\n\ndef _ensure_array(data):\n    if isinstance(data, list):\n        return np.array(data)\n    return data\n\n\ndef load_processed_data(data_path: Path) -> Tuple[np.ndarray, np.ndarray]:\n    if not data_path.exists():\n        raise FileNotFoundError(f\"Missing processed data file at {data_path}\")\n\n    loaded = np.load(data_path, allow_pickle=True)\n    features = _ensure_array(loaded.item().get(\"features\"))\n    labels = _ensure_array(loaded.item().get(\"labels\"))\n\n    try:\n        mean_value = np.asscalar(np.mean(features))\n    except AttributeError:\n        mean_value = np.mean(features).item()\n\n    try:\n        cast_features = features.astype(np.float)\n    except AttributeError:\n        cast_features = features.astype(float)\n\n    print(f\"Feature global mean: {mean_value:.4f}\")\n    return cast_features, labels\n\n\ndef write_csv(path: Path, rows):\n    if not isinstance(path, Path):\n        path = Path(path)\n    path.parent.mkdir(parents=True, exist_ok=True)\n    with path.open(\"w\", newline=\"\", encoding=\"utf-8\") as handle:\n        writer = csv.writer(handle)\n        for row in rows:\n            writer.writerow(row)\n",
+    "after_code": "import csv\nfrom pathlib import Path\nfrom typing import Tuple\n\nimport numpy as np\n\n\ndef _ensure_array(data):\n    if isinstance(data, list):\n        return np.array(data)\n    return data\n\n\ndef load_processed_data(data_path: Path) -> Tuple[np.ndarray, np.ndarray]:\n    if not data_path.exists():\n        raise FileNotFoundError(f\"Missing processed data file at {data_path}\")\n\n    loaded = np.load(data_path, allow_pickle=True)\n    features = _ensure_array(loaded.item().get(\"features\"))\n    labels = _ensure_array(loaded.item().get(\"labels\"))\n\n    mean_value = np.mean(features).item()\n    cast_features = features.astype(float)\n\n    print(f\"Feature global mean: {mean_value:.4f}\")\n    return cast_features, labels\n\n\ndef write_csv(path: Path, rows):\n    if not isinstance(path, Path):\n        path = Path(path)\n    path.parent.mkdir(parents=True, exist_ok=True)\n    with path.open(\"w\", newline=\"\", encoding=\"utf-8\") as handle:\n        writer = csv.writer(handle)\n        for row in rows:\n            writer.writerow(row)",
+    "before": "import csv\nfrom pathlib import Path\nfrom typing import Tuple\n\nimport numpy as np\n\n\ndef _ensure_array(data):\n    if isinstance(data, list):\n        return np.array(data)\n    return data\n\n\ndef load_processed_data(data_path: Path) -> Tuple[np.ndarray, np.ndarray]:\n    if not data_path.exists():\n        raise FileNotFoundError(f\"Missing processed data file at {data_path}\")\n\n    loaded = np.load(data_path, allow_pickle=True)\n    features = _ensure_array(loaded.item().get(\"features\"))\n    labels = _ensure_array(loaded.item().get(\"labels\"))\n\n    try:\n        mean_value = np.asscalar(np.mean(features))\n    except AttributeError:\n        mean_value = np.mean(features).item()\n\n    try:\n        cast_features = features.astype(np.float)\n    except AttributeError:\n        cast_features = features.astype(float)\n\n    print(f\"Feature global mean: {mean_value:.4f}\")\n    return cast_features, labels\n\n\ndef write_csv(path: Path, rows):\n    if not isinstance(path, Path):\n        path = Path(path)\n    path.parent.mkdir(parents=True, exist_ok=True)\n    with path.open(\"w\", newline=\"\", encoding=\"utf-8\") as handle:\n        writer = csv.writer(handle)\n        for row in rows:\n            writer.writerow(row)\n",
+    "after": "import csv\nfrom pathlib import Path\nfrom typing import Tuple\n\nimport numpy as np\n\n\ndef _ensure_array(data):\n    if isinstance(data, list):\n        return np.array(data)\n    return data\n\n\ndef load_processed_data(data_path: Path) -> Tuple[np.ndarray, np.ndarray]:\n    if not data_path.exists():\n        raise FileNotFoundError(f\"Missing processed data file at {data_path}\")\n\n    loaded = np.load(data_path, allow_pickle=True)\n    features = _ensure_array(loaded.item().get(\"features\"))\n    labels = _ensure_array(loaded.item().get(\"labels\"))\n\n    mean_value = np.mean(features).item()\n    cast_features = features.astype(float)\n\n    print(f\"Feature global mean: {mean_value:.4f}\")\n    return cast_features, labels\n\n\ndef write_csv(path: Path, rows):\n    if not isinstance(path, Path):\n        path = Path(path)\n    path.parent.mkdir(parents=True, exist_ok=True)\n    with path.open(\"w\", newline=\"\", encoding=\"utf-8\") as handle:\n        writer = csv.writer(handle)\n        for row in rows:\n            writer.writerow(row)",
+    "constraints": [
+      "Preserve behavior",
+      "Minimal diff",
+      "No architectural redesign"
+    ],
+    "semantic_tags": [
+      "tensorflow",
+      "learned_tensorflow",
+      "learned"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.88,
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  },
+  {
+    "id": "tensorflow_learned_tensorflow_a7ce9cb1bbac",
+    "pattern_name": "learned_tensorflow",
+    "pattern": "learned_tensorflow",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Learned from __init__.py",
+    "before_code": "from . import tf_model, torch_model\n\n__all__ = (\n    \"tf_model\",\n    \"torch_model\",\n)\n",
+    "after_code": "from . import tf_model, torch_model\n\n__all__ = (\n    \"tf_model\",\n    \"torch_model\",\n)",
+    "before": "from . import tf_model, torch_model\n\n__all__ = (\n    \"tf_model\",\n    \"torch_model\",\n)\n",
+    "after": "from . import tf_model, torch_model\n\n__all__ = (\n    \"tf_model\",\n    \"torch_model\",\n)",
+    "constraints": [
+      "Preserve behavior",
+      "Minimal diff",
+      "No architectural redesign"
+    ],
+    "semantic_tags": [
+      "tensorflow",
+      "learned_tensorflow",
+      "learned"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.88,
+    "validation": {
+      "syntax_checked": true,
+      "imports_checked": true,
+      "api_checked": true,
+      "minimal_diff_checked": true
+    }
+  }
+]

@@ -1,0 +1,9 @@
+{
+  "project_root": "/private/var/folders/m4/zk6tm7jx5dd60kx1vb6p6sn80000gn/T/tmpahawp409/new_repo",
+  "provider": "openai",
+  "chunk_size_chars": 1400,
+  "chunk_overlap_chars": 220,
+  "file_fingerprint": "b4d632dd91cc9105c1fc878c29b828fe18d629b86fc56ca39fc5ed8173d19ab2",
+  "indexed_at": 1771982334,
+  "embedding_model": "text-embedding-3-small"
+}

@@ -1,0 +1,143 @@
+[
+  {
+    "id": "cv_mig_imread_flag_001",
+    "pattern_name": "imread_flag_migration",
+    "framework": {
+      "source": "opencv2.x-3.x",
+      "target": "opencv4.x",
+      "min_target_version": "4.5"
+    },
+    "description": "Replace removed cv2.CV_LOAD_IMAGE_* constants with cv2.IMREAD_* flags.",
+    "before_code": "img = cv2.imread(path, cv2.CV_LOAD_IMAGE_COLOR)\nif img is None:\n    raise ValueError('read failed')",
+    "after_code": "img = cv2.imread(path, cv2.IMREAD_COLOR)\nif img is None:\n    raise ValueError('read failed')",
+    "constraints": [
+      "Preserve read mode",
+      "Keep error handling logic",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "opencv",
+      "imread",
+      "flags"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "io",
+      "risk": "low"
+    },
+    "confidence_score": 0.97
+  },
+  {
+    "id": "cv_mig_find_contours_001",
+    "pattern_name": "find_contours_unpacking_migration",
+    "framework": {
+      "source": "opencv2.x-3.x",
+      "target": "opencv4.x",
+      "min_target_version": "4.5"
+    },
+    "description": "Update cv2.findContours return unpacking from OpenCV 3 style to OpenCV 4 style.",
+    "before_code": "_, contours, hierarchy = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)\nfor cnt in contours:\n    area = cv2.contourArea(cnt)",
+    "after_code": "contours, hierarchy = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)\nfor cnt in contours:\n    area = cv2.contourArea(cnt)",
+    "constraints": [
+      "Preserve retrieval mode and approximation mode",
+      "Keep loop logic unchanged",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "opencv",
+      "findContours",
+      "contours"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "segmentation_postprocess",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95
+  },
+  {
+    "id": "cv_mig_boxpoints_001",
+    "pattern_name": "boxpoints_api_migration",
+    "framework": {
+      "source": "opencv2.x-3.x",
+      "target": "opencv4.x",
+      "min_target_version": "4.5"
+    },
+    "description": "Replace cv2.cv.BoxPoints usage with cv2.boxPoints in OpenCV 4.",
+    "before_code": "rect = cv2.minAreaRect(cnt)\nbox = cv2.cv.BoxPoints(rect)\nbox = np.int0(box)",
+    "after_code": "rect = cv2.minAreaRect(cnt)\nbox = cv2.boxPoints(rect)\nbox = np.int0(box)",
+    "constraints": [
+      "Preserve rectangle conversion semantics",
+      "No contour logic changes",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "opencv",
+      "boxPoints",
+      "geometry"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "geometry",
+      "risk": "low"
+    },
+    "confidence_score": 0.95
+  },
+  {
+    "id": "cv_mig_waitkey_mask_001",
+    "pattern_name": "waitkey_compat_migration",
+    "framework": {
+      "source": "opencv2.x-3.x",
+      "target": "opencv4.x",
+      "min_target_version": "4.5"
+    },
+    "description": "Use byte-masked waitKey comparison for cross-platform OpenCV key handling.",
+    "before_code": "key = cv2.waitKey(1)\nif key == ord('q'):\n    break",
+    "after_code": "key = cv2.waitKey(1) & 0xFF\nif key == ord('q'):\n    break",
+    "constraints": [
+      "Preserve key behavior",
+      "No loop redesign",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "opencv",
+      "waitKey",
+      "ui_loop"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "video_loop",
+      "risk": "low"
+    },
+    "confidence_score": 0.92
+  },
+  {
+    "id": "cv_mig_resize_interpolation_001",
+    "pattern_name": "resize_interpolation_explicit",
+    "framework": {
+      "source": "opencv2.x-3.x",
+      "target": "opencv4.x",
+      "min_target_version": "4.5"
+    },
+    "description": "Make interpolation explicit in resize calls to avoid backend/version default drift.",
+    "before_code": "resized = cv2.resize(image, (640, 640))\nblob = resized.astype(np.float32) / 255.0",
+    "after_code": "resized = cv2.resize(image, (640, 640), interpolation=cv2.INTER_LINEAR)\nblob = resized.astype(np.float32) / 255.0",
+    "constraints": [
+      "Preserve output size and dtype flow",
+      "No preprocessing redesign",
+      "Minimal diff"
+    ],
+    "semantic_tags": [
+      "opencv",
+      "resize",
+      "interpolation",
+      "preprocessing"
+    ],
+    "migration_scope": {
+      "level": "line",
+      "component": "preprocessing",
+      "risk": "low"
+    },
+    "confidence_score": 0.9
+  }
+]

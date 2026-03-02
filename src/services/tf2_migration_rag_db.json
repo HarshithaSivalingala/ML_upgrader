@@ -1,0 +1,371 @@
+[
+  {
+    "id": "tf2_mig_session_removal_001",
+    "pattern_name": "session_removal",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Replace TF1 Session.run inference with TF2 eager plus tf.function while preserving architecture and checkpoint behavior.",
+    "before_code": "class Detector(object):\n    def __init__(self, model_fn, ckpt_dir):\n        self.images = tf.placeholder(tf.float32, [None, 640, 640, 3], name='images')\n        self.logits = model_fn(self.images, is_training=False)\n        self.sess = tf.Session(config=tf.ConfigProto(allow_soft_placement=True))\n        saver = tf.train.Saver()\n        saver.restore(self.sess, tf.train.latest_checkpoint(ckpt_dir))\n\n    def predict(self, images_np):\n        return self.sess.run(self.logits, feed_dict={self.images: images_np})",
+    "after_code": "class Detector(tf.Module):\n    def __init__(self, model, ckpt_dir):\n        self.model = model\n        self.ckpt = tf.train.Checkpoint(model=self.model)\n        self.ckpt.restore(tf.train.latest_checkpoint(ckpt_dir)).expect_partial()\n\n    @tf.function\n    def _infer(self, images):\n        return self.model(images, training=False)\n\n    def predict(self, images_np):\n        images = tf.convert_to_tensor(images_np, dtype=tf.float32)\n        return self._infer(images).numpy()",
+    "constraints": [
+      "Preserve inference graph outputs",
+      "No architecture rewrite",
+      "Minimal diff around execution path"
+    ],
+    "semantic_tags": [
+      "session",
+      "inference",
+      "checkpoint",
+      "object_detection"
+    ],
+    "migration_scope": {
+      "level": "class",
+      "component": "inference",
+      "risk": "medium"
+    },
+    "confidence_score": 0.96
+  },
+  {
+    "id": "tf2_mig_placeholder_feed_dict_001",
+    "pattern_name": "placeholder_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate placeholder and feed_dict training input flow to tf.function arguments with GradientTape.",
+    "before_code": "images_ph = tf.placeholder(tf.float32, [None, 416, 416, 3], name='images')\nlabels_ph = tf.placeholder(tf.float32, [None, 13, 13, 3, 85], name='labels')\nloss = compute_loss(model(images_ph, training=True), labels_ph)\ntrain_op = tf.train.AdamOptimizer(1e-4).minimize(loss)\n\nfor step in range(max_steps):\n    images_np, labels_np = next(batch_gen)\n    sess.run(train_op, feed_dict={images_ph: images_np, labels_ph: labels_np})",
+    "after_code": "optimizer = tf.keras.optimizers.Adam(1e-4)\n\n@tf.function\ndef train_step(images, labels):\n    with tf.GradientTape() as tape:\n        preds = model(images, training=True)\n        loss = compute_loss(preds, labels)\n    grads = tape.gradient(loss, model.trainable_variables)\n    optimizer.apply_gradients(zip(grads, model.trainable_variables))\n    return loss\n\nfor step in range(max_steps):\n    images_np, labels_np = next(batch_gen)\n    loss = train_step(tf.convert_to_tensor(images_np), tf.convert_to_tensor(labels_np))",
+    "constraints": [
+      "Keep existing loss function and variable flow",
+      "No data format changes",
+      "Preserve batch semantics"
+    ],
+    "semantic_tags": [
+      "placeholder",
+      "feed_dict",
+      "custom_training_loop"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95
+  },
+  {
+    "id": "tf2_mig_variable_scope_share_001",
+    "pattern_name": "variable_scope_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Replace tf.variable_scope reuse weight sharing with a single reusable Keras layer instance.",
+    "before_code": "with tf.variable_scope('shared', reuse=None):\n    y1 = tf.layers.dense(x1, 256, use_bias=False, name='proj')\n\nwith tf.variable_scope('shared', reuse=True):\n    y2 = tf.layers.dense(x2, 256, use_bias=False, name='proj')",
+    "after_code": "proj = tf.keras.layers.Dense(256, use_bias=False, name='proj')\ny1 = proj(x1)\ny2 = proj(x2)",
+    "constraints": [
+      "Must share the same weight tensor",
+      "Do not alter layer dimensions",
+      "Preserve naming intent where possible"
+    ],
+    "semantic_tags": [
+      "variable_scope",
+      "reuse",
+      "weight_sharing"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "model",
+      "risk": "medium"
+    },
+    "confidence_score": 0.94
+  },
+  {
+    "id": "tf2_mig_optimizer_minimize_001",
+    "pattern_name": "optimizer_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Convert tf.train.MomentumOptimizer.minimize to tf.keras.optimizers.SGD with explicit gradient application.",
+    "before_code": "optimizer = tf.train.MomentumOptimizer(learning_rate=lr, momentum=0.9, use_nesterov=True)\ntrain_op = optimizer.minimize(total_loss, var_list=train_vars, global_step=global_step)",
+    "after_code": "optimizer = tf.keras.optimizers.SGD(learning_rate=lr, momentum=0.9, nesterov=True)\nwith tf.GradientTape() as tape:\n    total_loss = compute_total_loss()\ngrads = tape.gradient(total_loss, train_vars)\noptimizer.apply_gradients(zip(grads, train_vars))\nglobal_step.assign_add(1)",
+    "constraints": [
+      "Keep momentum and nesterov settings",
+      "Keep train_vars filtering",
+      "Preserve global_step increments"
+    ],
+    "semantic_tags": [
+      "optimizer",
+      "momentum",
+      "global_step"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95
+  },
+  {
+    "id": "tf2_mig_manual_grad_clip_001",
+    "pattern_name": "manual_gradient_application_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate tf.gradients + clip_by_global_norm + apply_gradients to GradientTape without changing clipping behavior.",
+    "before_code": "tvars = tf.trainable_variables()\ngrads = tf.gradients(total_loss, tvars)\ngrads, _ = tf.clip_by_global_norm(grads, 5.0)\ntrain_op = optimizer.apply_gradients(zip(grads, tvars), global_step=global_step)",
+    "after_code": "tvars = model.trainable_variables\nwith tf.GradientTape() as tape:\n    total_loss = compute_total_loss()\ngrads = tape.gradient(total_loss, tvars)\ngrads, _ = tf.clip_by_global_norm(grads, 5.0)\noptimizer.apply_gradients(zip(grads, tvars))\nglobal_step.assign_add(1)",
+    "constraints": [
+      "Preserve clipping threshold",
+      "Preserve variable ordering",
+      "Keep manual optimizer flow"
+    ],
+    "semantic_tags": [
+      "tf.gradients",
+      "gradient_clipping",
+      "apply_gradients"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "trainer",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95
+  },
+  {
+    "id": "tf2_mig_update_ops_bn_001",
+    "pattern_name": "control_dependencies_removal",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Remove UPDATE_OPS control dependency pattern and use Keras BatchNormalization training flag in train step.",
+    "before_code": "x = tf.layers.batch_normalization(x, momentum=0.99, training=is_training, name='bn1')\nlogits = head(x)\nloss = compute_loss(logits, labels)\nupdate_ops = tf.get_collection(tf.GraphKeys.UPDATE_OPS)\nwith tf.control_dependencies(update_ops):\n    train_op = optimizer.minimize(loss)",
+    "after_code": "bn1 = tf.keras.layers.BatchNormalization(momentum=0.99, name='bn1')\nwith tf.GradientTape() as tape:\n    x = bn1(x, training=True)\n    logits = head(x)\n    loss = compute_loss(logits, labels)\ngrads = tape.gradient(loss, model.trainable_variables)\noptimizer.apply_gradients(zip(grads, model.trainable_variables))",
+    "constraints": [
+      "Preserve BN momentum",
+      "Ensure training=True for BN in train step",
+      "Do not alter head and loss definitions"
+    ],
+    "semantic_tags": [
+      "update_ops",
+      "control_dependencies",
+      "batch_norm"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "high"
+    },
+    "confidence_score": 0.92
+  },
+  {
+    "id": "tf2_mig_graph_collection_regloss_001",
+    "pattern_name": "graph_collections_removal",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Replace GraphKeys regularization collection with model.losses aggregation in TF2.",
+    "before_code": "det_loss = localization_loss + objectness_loss + class_loss\nreg_losses = tf.get_collection(tf.GraphKeys.REGULARIZATION_LOSSES)\nif reg_losses:\n    total_loss = det_loss + tf.add_n(reg_losses)\nelse:\n    total_loss = det_loss",
+    "after_code": "det_loss = localization_loss + objectness_loss + class_loss\nif model.losses:\n    total_loss = det_loss + tf.add_n(model.losses)\nelse:\n    total_loss = det_loss",
+    "constraints": [
+      "Preserve loss composition weights",
+      "Only migrate regularization source",
+      "No change to detection loss terms"
+    ],
+    "semantic_tags": [
+      "graph_keys",
+      "regularization_losses",
+      "loss_aggregation"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "trainer",
+      "risk": "low"
+    },
+    "confidence_score": 0.94
+  },
+  {
+    "id": "tf2_mig_slim_conv_block_001",
+    "pattern_name": "slim_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate tf.contrib.slim conv2d with normalizer_fn to Keras Conv2D + BatchNormalization + activation.",
+    "before_code": "net = slim.conv2d(\n    inputs,\n    num_outputs=256,\n    kernel_size=[3, 3],\n    stride=1,\n    scope='head_conv',\n    activation_fn=tf.nn.leaky_relu,\n    normalizer_fn=slim.batch_norm)",
+    "after_code": "head_conv = tf.keras.layers.Conv2D(256, 3, strides=1, padding='same', use_bias=False, name='head_conv')\nhead_bn = tf.keras.layers.BatchNormalization(name='head_conv_bn')\nx = head_conv(inputs)\nx = head_bn(x, training=training)\nnet = tf.nn.leaky_relu(x, alpha=0.1)",
+    "constraints": [
+      "Preserve output channels and stride",
+      "Preserve activation type",
+      "Keep explicit training flag flow"
+    ],
+    "semantic_tags": [
+      "slim",
+      "conv2d",
+      "batch_norm",
+      "vision"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "model",
+      "risk": "medium"
+    },
+    "confidence_score": 0.91
+  },
+  {
+    "id": "tf2_mig_tfrecord_iterator_001",
+    "pattern_name": "dataset_pipeline_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate TFRecord iterator API and deprecated parse ops to TF2 tf.io parse and eager dataset iteration.",
+    "before_code": "filenames = ['train.tfrecord']\ndataset = tf.data.TFRecordDataset(filenames)\n\ndef parse_fn(example_proto):\n    features = {'x': tf.FixedLenFeature([1], tf.float32)}\n    parsed = tf.parse_single_example(example_proto, features)\n    return parsed['x']\n\ndataset = dataset.map(parse_fn)\niterator = dataset.make_one_shot_iterator()\nnext_elem = iterator.get_next()\n\nwith tf.Session() as sess:\n    try:\n        while True:\n            print(sess.run(next_elem))\n    except tf.errors.OutOfRangeError:\n        pass",
+    "after_code": "filenames = ['train.tfrecord']\ndataset = tf.data.TFRecordDataset(filenames)\nfeature_description = {'x': tf.io.FixedLenFeature([1], tf.float32)}\n\ndef parse_fn(example_proto):\n    parsed = tf.io.parse_single_example(example_proto, feature_description)\n    return parsed['x']\n\ndataset = dataset.map(parse_fn, num_parallel_calls=tf.data.AUTOTUNE)\ndataset = dataset.prefetch(tf.data.AUTOTUNE)\n\nfor elem in dataset:\n    print(elem.numpy())",
+    "constraints": [
+      "Keep feature schema unchanged",
+      "Preserve dataset order unless shuffled elsewhere",
+      "No ingestion redesign"
+    ],
+    "semantic_tags": [
+      "tf.data",
+      "tfrecord",
+      "parse_single_example",
+      "iterator"
+    ],
+    "migration_scope": {
+      "level": "function",
+      "component": "input_pipeline",
+      "risk": "low"
+    },
+    "confidence_score": 0.96
+  },
+  {
+    "id": "tf2_mig_checkpoint_saver_001",
+    "pattern_name": "checkpoint_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Replace tf.train.Saver save/restore with tf.train.Checkpoint and CheckpointManager in custom loops.",
+    "before_code": "saver = tf.train.Saver(var_list=tf.global_variables(), max_to_keep=5)\nif ckpt_path:\n    saver.restore(sess, ckpt_path)\n\nif step % save_every == 0:\n    saver.save(sess, os.path.join(model_dir, 'model.ckpt'), global_step=step)",
+    "after_code": "ckpt = tf.train.Checkpoint(model=model, optimizer=optimizer, global_step=global_step)\nmanager = tf.train.CheckpointManager(ckpt, model_dir, max_to_keep=5)\nif manager.latest_checkpoint:\n    ckpt.restore(manager.latest_checkpoint).expect_partial()\n\nif int(global_step.numpy()) % save_every == 0:\n    manager.save(checkpoint_number=int(global_step.numpy()))",
+    "constraints": [
+      "Preserve save frequency",
+      "Preserve max_to_keep policy",
+      "Keep resume-from-latest behavior"
+    ],
+    "semantic_tags": [
+      "checkpoint",
+      "saver",
+      "training_resume"
+    ],
+    "migration_scope": {
+      "level": "module",
+      "component": "checkpointing",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95
+  },
+  {
+    "id": "tf2_mig_multigpu_tower_001",
+    "pattern_name": "multi_gpu_tower_pattern_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate manual tower gradient averaging to MirroredStrategy while keeping per-replica loss structure.",
+    "before_code": "tower_grads = []\nfor i in range(num_gpus):\n    with tf.device('/gpu:%d' % i):\n        with tf.name_scope('tower_%d' % i):\n            logits = model(images_splits[i], training=True)\n            loss = loss_fn(labels_splits[i], logits)\n            grads = optimizer.compute_gradients(loss)\n            tower_grads.append(grads)\n\navg_grads = average_gradients(tower_grads)\ntrain_op = optimizer.apply_gradients(avg_grads, global_step=global_step)",
+    "after_code": "strategy = tf.distribute.MirroredStrategy()\nwith strategy.scope():\n    optimizer = tf.keras.optimizers.Adam(lr)\n\n@tf.function\ndef distributed_train_step(dist_inputs):\n    def step_fn(inputs):\n        images, labels = inputs\n        with tf.GradientTape() as tape:\n            logits = model(images, training=True)\n            loss = loss_fn(labels, logits) / strategy.num_replicas_in_sync\n        grads = tape.gradient(loss, model.trainable_variables)\n        optimizer.apply_gradients(zip(grads, model.trainable_variables))\n        return loss\n\n    per_replica_loss = strategy.run(step_fn, args=(dist_inputs,))\n    return strategy.reduce(tf.distribute.ReduceOp.SUM, per_replica_loss, axis=None)",
+    "constraints": [
+      "Keep same loss function",
+      "Normalize by replica count to match global scale",
+      "No architecture change"
+    ],
+    "semantic_tags": [
+      "multi_gpu",
+      "tower",
+      "mirrored_strategy",
+      "distributed_training"
+    ],
+    "migration_scope": {
+      "level": "module",
+      "component": "trainer",
+      "risk": "high"
+    },
+    "confidence_score": 0.93
+  },
+  {
+    "id": "tf2_mig_summary_writer_001",
+    "pattern_name": "summary_logging_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate merged TF1 summary ops and FileWriter calls to eager tf.summary writer usage.",
+    "before_code": "loss_summary = tf.summary.scalar('loss/total', total_loss)\nlr_summary = tf.summary.scalar('train/lr', lr)\nsummary_op = tf.summary.merge([loss_summary, lr_summary])\nwriter = tf.summary.FileWriter(logdir, sess.graph)\n\nsummary_str = sess.run(summary_op, feed_dict=feed)\nwriter.add_summary(summary_str, global_step=step)\nwriter.flush()",
+    "after_code": "writer = tf.summary.create_file_writer(logdir)\n\nwith writer.as_default():\n    tf.summary.scalar('loss/total', total_loss, step=global_step)\n    tf.summary.scalar('train/lr', lr, step=global_step)\nwriter.flush()",
+    "constraints": [
+      "Preserve tag names",
+      "Preserve step alignment",
+      "No logging backend redesign"
+    ],
+    "semantic_tags": [
+      "summary",
+      "tensorboard",
+      "filewriter"
+    ],
+    "migration_scope": {
+      "level": "block",
+      "component": "logging",
+      "risk": "low"
+    },
+    "confidence_score": 0.97
+  },
+  {
+    "id": "tf2_mig_custom_layer_001",
+    "pattern_name": "custom_layer_migration",
+    "framework": {
+      "source": "tensorflow1.x",
+      "target": "tensorflow2.x",
+      "min_target_version": "2.10"
+    },
+    "description": "Migrate tf.layers.Layer + add_variable custom layer implementation to tf.keras.layers.Layer + add_weight.",
+    "before_code": "class MyLayer(tf.layers.Layer):\n    def __init__(self, units=32):\n        super(MyLayer, self).__init__()\n        self.units = units\n\n    def build(self, input_shape):\n        self.w = self.add_variable(name='w', shape=[int(input_shape[-1]), self.units])\n        self.b = self.add_variable(name='b', shape=[self.units], initializer=tf.zeros_initializer())\n\n    def call(self, inputs):\n        return tf.matmul(inputs, self.w) + self.b",
+    "after_code": "class MyLayer(tf.keras.layers.Layer):\n    def __init__(self, units=32):\n        super().__init__()\n        self.units = units\n\n    def build(self, input_shape):\n        self.w = self.add_weight(shape=(input_shape[-1], self.units), initializer='random_normal', trainable=True, name='w')\n        self.b = self.add_weight(shape=(self.units,), initializer='zeros', trainable=True, name='b')\n\n    def call(self, inputs):\n        return tf.matmul(inputs, self.w) + self.b",
+    "constraints": [
+      "Preserve call math",
+      "Keep parameter names where possible",
+      "No functional redesign"
+    ],
+    "semantic_tags": [
+      "custom_layer",
+      "add_variable",
+      "add_weight",
+      "subclassing"
+    ],
+    "migration_scope": {
+      "level": "class",
+      "component": "model",
+      "risk": "medium"
+    },
+    "confidence_score": 0.95
+  }
+]

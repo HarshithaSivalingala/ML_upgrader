@@ -1,0 +1,353 @@
+{
+  "framework": "tensorflow",
+  "mode": "reference",
+  "dataset": "tests/tensorflow_conversion_dataset.json",
+  "summary": {
+    "total_samples": 21,
+    "success_rate_pct": 90.48,
+    "syntax_pass_rate_pct": 100.0,
+    "banned_api_removed_rate_pct": 100.0,
+    "signature_preservation_rate_pct": 95.24,
+    "framework_validation_pass_rate_pct": 95.24,
+    "reference_ast_match_rate_pct": 100.0,
+    "average_minimal_diff_score": 0.0783
+  },
+  "samples": [
+    {
+      "sample_id": "sample_01_basic_session",
+      "category": "core/session",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.5555555555555556,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_02_placeholder_feed_dict",
+      "category": "placeholders_to_tensors",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.125,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_03_placeholder_model_input",
+      "category": "placeholders_to_keras_input",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_04_global_variables_initializer",
+      "category": "init",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_05_get_variable_scope",
+      "category": "variable_scope_to_layers",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_06_tf_layers_dense",
+      "category": "tf_layers_to_tf_keras",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_07_optimizer_minimize",
+      "category": "optimizer_to_gradient_tape",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_08_model_fit",
+      "category": "training_loop_to_model_fit",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_09_tf_data_iterator",
+      "category": "tf_data_api",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.15384615384615385,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_10_tf_while_loop",
+      "category": "control_flow",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_11_tf_cond",
+      "category": "control_flow",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.5,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_12_saved_model_export",
+      "category": "saving_models",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_13_summary_writer",
+      "category": "summaries",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0714285714285714,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_14_rnn_dynamic_rnn",
+      "category": "rnns",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_15_estimator",
+      "category": "estimator_to_keras",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": false,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": false,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_16_contrib_layers",
+      "category": "contrib_removal",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_17_tfrecord_input",
+      "category": "tfrecords",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": false,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": false,
+      "minimal_diff_score": 0.13043478260869568,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_18_distribution",
+      "category": "distribution_strategy",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_19_tf_function",
+      "category": "tf_function",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_20_image_preprocessing",
+      "category": "image_ops",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "sample_22_custom_layer",
+      "category": "subclassing",
+      "framework": "tensorflow",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.1071428571428571,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    }
+  ]
+}

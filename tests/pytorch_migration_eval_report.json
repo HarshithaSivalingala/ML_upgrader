@@ -1,0 +1,209 @@
+{
+  "framework": "pytorch",
+  "mode": "reference",
+  "dataset": "tests/pytorch_conversion_dataset.json",
+  "summary": {
+    "total_samples": 12,
+    "success_rate_pct": 91.67,
+    "syntax_pass_rate_pct": 100.0,
+    "banned_api_removed_rate_pct": 91.67,
+    "signature_preservation_rate_pct": 100.0,
+    "framework_validation_pass_rate_pct": 91.67,
+    "reference_ast_match_rate_pct": 100.0,
+    "average_minimal_diff_score": 0.3702
+  },
+  "samples": [
+    {
+      "sample_id": "pytorch_01_remove_variable",
+      "category": "autograd",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "pytorch_02_cuda_float_tensor",
+      "category": "tensor_allocation",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.625,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "pytorch_03_loss_item",
+      "category": "training_loop",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.2222222222222222,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "pytorch_04_softmax_dim_and_data",
+      "category": "nn_functional",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.33333333333333337,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "pytorch_05_volatile_to_no_grad",
+      "category": "inference",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.11111111111111116,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "pytorch_06_cuda_to_device",
+      "category": "device_management",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.09999999999999998,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "pytorch_07_upsample_to_interpolate",
+      "category": "nn_functional",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.4285714285714286,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "pytorch_08_nonzero_as_tuple",
+      "category": "tensor_ops",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.6666666666666667,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "pytorch_09_byte_mask_to_bool",
+      "category": "tensor_dtypes",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.6666666666666667,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "pytorch_10_inplace_param_update",
+      "category": "optimization",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.5555555555555556,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "pytorch_11_tensor_construction_requires_grad",
+      "category": "tensor_creation",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.4,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    },
+    {
+      "sample_id": "pytorch_12_dataloader_pin_memory_and_num_workers",
+      "category": "data_loading",
+      "framework": "pytorch",
+      "mode": "reference",
+      "success": false,
+      "syntax_ok": true,
+      "banned_api_removed": false,
+      "signature_preserved": true,
+      "framework_validation_ok": false,
+      "minimal_diff_score": 0.33333333333333337,
+      "reference_ast_match": true,
+      "notes": [
+        "reference_mode"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,219 @@
+{
+  "framework": "pytorch",
+  "mode": "ast",
+  "dataset": "tests/pytorch_conversion_dataset.json",
+  "summary": {
+    "total_samples": 12,
+    "success_rate_pct": 83.33,
+    "syntax_pass_rate_pct": 91.67,
+    "banned_api_removed_rate_pct": 91.67,
+    "signature_preservation_rate_pct": 100.0,
+    "framework_validation_pass_rate_pct": 83.33,
+    "reference_ast_match_rate_pct": 16.67,
+    "average_minimal_diff_score": 0.379
+  },
+  "samples": [
+    {
+      "sample_id": "pytorch_01_remove_variable",
+      "category": "autograd",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.0,
+      "reference_ast_match": false,
+      "notes": [
+        "Removed torch.autograd.Variable import",
+        "Converted Variable(..., requires_grad=...) to tensor.requires_grad_(...)",
+        "Removed Variable(...) wrapper",
+        "Replaced .data with .detach()"
+      ]
+    },
+    {
+      "sample_id": "pytorch_02_cuda_float_tensor",
+      "category": "tensor_allocation",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.625,
+      "reference_ast_match": false,
+      "notes": [
+        "Replaced torch.cuda.FloatTensor with torch.empty(..., device='cuda', dtype=torch.float32)"
+      ]
+    },
+    {
+      "sample_id": "pytorch_03_loss_item",
+      "category": "training_loop",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.11111111111111116,
+      "reference_ast_match": false,
+      "notes": [
+        "Removed torch.autograd.Variable import",
+        "Removed Variable(...) wrapper",
+        "Converted Variable(..., requires_grad=...) to tensor.requires_grad_(...)",
+        "Replaced .data with .detach()"
+      ]
+    },
+    {
+      "sample_id": "pytorch_04_softmax_dim_and_data",
+      "category": "nn_functional",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.16666666666666663,
+      "reference_ast_match": false,
+      "notes": [
+        "Added dim=1 to F.softmax",
+        "Replaced .data with .detach()"
+      ]
+    },
+    {
+      "sample_id": "pytorch_05_volatile_to_no_grad",
+      "category": "inference",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.2222222222222222,
+      "reference_ast_match": false,
+      "notes": [
+        "Removed torch.autograd.Variable import",
+        "Removed Variable(...) wrapper",
+        "Replaced .data with .detach()"
+      ]
+    },
+    {
+      "sample_id": "pytorch_06_cuda_to_device",
+      "category": "device_management",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.6,
+      "reference_ast_match": false,
+      "notes": [
+        "Replaced .data with .detach()"
+      ]
+    },
+    {
+      "sample_id": "pytorch_07_upsample_to_interpolate",
+      "category": "nn_functional",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.4285714285714286,
+      "reference_ast_match": true,
+      "notes": [
+        "Replaced F.upsample with F.interpolate"
+      ]
+    },
+    {
+      "sample_id": "pytorch_08_nonzero_as_tuple",
+      "category": "tensor_ops",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.5,
+      "reference_ast_match": true,
+      "notes": [
+        "Added as_tuple=False to nonzero()"
+      ]
+    },
+    {
+      "sample_id": "pytorch_09_byte_mask_to_bool",
+      "category": "tensor_dtypes",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.5,
+      "reference_ast_match": false,
+      "notes": [
+        "Replaced ByteTensor mask with bool tensor"
+      ]
+    },
+    {
+      "sample_id": "pytorch_10_inplace_param_update",
+      "category": "optimization",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": false,
+      "syntax_ok": false,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": false,
+      "minimal_diff_score": 0.4444444444444444,
+      "reference_ast_match": false,
+      "notes": [
+        "Replaced .data with .detach()",
+        "Replaced .data with .detach()",
+        "Replaced .data with .detach()"
+      ]
+    },
+    {
+      "sample_id": "pytorch_11_tensor_construction_requires_grad",
+      "category": "tensor_creation",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": true,
+      "syntax_ok": true,
+      "banned_api_removed": true,
+      "signature_preserved": true,
+      "framework_validation_ok": true,
+      "minimal_diff_score": 0.19999999999999996,
+      "reference_ast_match": false,
+      "notes": [
+        "Removed torch.autograd.Variable import",
+        "Converted Variable(..., requires_grad=...) to tensor.requires_grad_(...)"
+      ]
+    },
+    {
+      "sample_id": "pytorch_12_dataloader_pin_memory_and_num_workers",
+      "category": "data_loading",
+      "framework": "pytorch",
+      "mode": "ast",
+      "success": false,
+      "syntax_ok": true,
+      "banned_api_removed": false,
+      "signature_preserved": true,
+      "framework_validation_ok": false,
+      "minimal_diff_score": 0.75,
+      "reference_ast_match": false,
+      "notes": []
+    }
+  ]
+}
